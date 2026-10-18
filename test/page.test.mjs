@@ -12,7 +12,7 @@ import { classicRow } from "./helpers.mjs";
 const TEMPLATE = readFileSync(new URL("../template.html", import.meta.url), "utf8");
 const NOW = new Date(2026, 9, 8, 12, 0, 0); // local 2026-10-08
 
-function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), storage = {}, saved = [], sessions, agents, more, version, weekStartDay = "monday" } = {}) {
+function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), storage = {}, saved = [], sessions, agents, more, version, weekStartDay = "monday", keepDefaults = false, now = NOW } = {}) {
   const daily = normalizeDaily({ daily: dailyRows });
   const measured = new Map(time?.days ?? []); // what build.mjs does: each day's active seconds ride on its row
   for (const row of daily) if (measured.has(row.date)) row.activeSeconds = measured.get(row.date);
@@ -61,12 +61,15 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
   let printCalls = 0;
   const window = { addEventListener: (type, fn) => { windowHandlers[type] = fn; }, print: () => { printCalls++; } };
   class FakeDate extends Date {
-    constructor(...a) { a.length ? super(...a) : super(NOW.getTime()); }
+    constructor(...a) { a.length ? super(...a) : super(now.getTime()); }
   }
   const charts = {};
   class FakeChart { constructor(canvas, cfg) { charts[cfg.type] = cfg; } destroy() {} }
   const ctx = vm.createContext({ document, window, Date: FakeDate, Chart: FakeChart, localStorage: { getItem: k => storage[k] ?? null, setItem(k, v) { storage[k] = v; } } });
   vm.runInContext(script, ctx);
+  // Daily / Weekly / Monthly open on their first "Last …" window. Most tests below were written when they showed the whole current
+  // year (the old default), so the harness picks that year entry unless `keepDefaults` says to test what a visitor really sees.
+  if (!keepDefaults) vm.runInContext(`{ const y = YEARS.includes(currentYear) ? currentYear : (YEARS[0] || currentYear); for (const v of ["daily", "weekly", "monthly"]) calChoice[v] = "y:" + y; }`, ctx);
 
   const text = id => byId(id).textContent;
   return {
@@ -77,7 +80,6 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     clickTab: view => tabs.find(t => t.dataset.view === view).handlers.click(),
     clickRange: r => chips.find(c => c.dataset.range === r).handlers.click(),
     activeChip: () => chips.find(c => c.classList.contains("active"))?.dataset.range,
-    yearHidden: () => byId("year-select").hidden,
     rangeHidden: () => byId("range-group").hidden,
     lastHeaderHidden: () => byId("th-last").hidden,
     projectsTabHidden: () => byId("tab-projects").hidden,
@@ -89,9 +91,9 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
       return { label: first[3], depth: (Number(first[1]) - 10) / 18, mark: first[2] ?? "", cost: nums[0], models: plain[0], last: plain[1], row: r };
     }),
     clickRow: label => tbody.children.find(r => r.innerHTML.includes(`</span>${label}</td>`)).handlers.click(),
-    selectYear: y => { const sel = byId("year-select"); sel.value = String(y); sel.handlers.change(); },
-    yearOptions: () => [...byId("year-select").innerHTML.matchAll(/<option value="(\d{4})"( selected)?>/g)].map(m => ({ year: m[1], selected: Boolean(m[2]) })),
-    yearDisabled: () => byId("year-select").disabled,
+    // the year entries of the period drop-down (keys y:YYYY)
+    selectYear: y => { const sel = byId("period-select"); sel.value = "y:" + y; sel.handlers.change(); },
+    yearOptions: () => [...byId("period-select").innerHTML.matchAll(/<option value="y:(\d{4})">/g)].map(m => ({ year: m[1], selected: byId("period-select").value === "y:" + m[1] })),
     // the period drop-down of the Projects / Sessions tabs: [value, label] pairs, the selected value, visibility
     periodOptions: () => [...byId("period-select").innerHTML.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(m => [m[1], m[2]]),
     periodValue: () => byId("period-select").value,
@@ -228,18 +230,20 @@ test("Today tab: a row dated after today (clock or time-zone skew) is not part o
 // ---- the year drop-down ------------------------------------------------------------------------------
 const TWO_YEARS = [D("2025-03-10", 10), D("2025-11-20", 20), D("2025-12-30", 5), D("2026-01-02", 7), D("2026-02-14", 30), D("2026-10-01", 4)];
 
-test("year drop-down lists every year of the data, newest first, with the current year selected", () => {
+test("the period drop-down lists every year of the data after the Last … entries, newest first, with the current year selected here", () => {
   const p = openPage(TWO_YEARS);
+  assert.equal(p.periodHidden(), true, "no period drop-down on the Today tab");
+  p.clickTab("daily");
   assert.deepEqual(p.yearOptions(), [{ year: "2026", selected: true }, { year: "2025", selected: false }]);
-  assert.equal(p.yearDisabled(), true, "disabled on the Today tab");
   const onlyOld = openPage([D("2024-05-05", 1)]);
+  onlyOld.clickTab("daily");
   assert.deepEqual(onlyOld.yearOptions(), [{ year: "2024", selected: true }], "no current-year data → the newest year available is selected");
 });
 
 test("Daily tab: choosing a year shows exactly that year in the table, the charts, the cards and the Total row", () => {
   const p = openPage(TWO_YEARS);
   p.clickTab("daily");
-  assert.equal(p.yearDisabled(), false);
+  assert.equal(p.periodHidden(), false);
   assert.deepEqual(p.dates(), ["2026-10-01", "2026-02-14", "2026-01-02"]);
   assert.equal(p.totalCost(), "$41.00");
   assert.deepEqual(p.bar().data.labels, ["2026-01-02", "2026-02-14", "2026-10-01"]);
@@ -259,16 +263,17 @@ test("Daily tab: choosing a year shows exactly that year in the table, the chart
   assert.equal(p.totalCost(), "$41.00", "and back again");
 });
 
-test("the chosen year sticks when you switch tabs; Monthly and Weekly follow it", () => {
+test("the chosen window is remembered per tab: 2025 on Daily does not move Monthly or Weekly", () => {
   const p = openPage(TWO_YEARS);
   p.clickTab("daily");
   p.selectYear(2025);
   p.clickTab("monthly");
+  assert.deepEqual(p.dates(), ["2026-10", "2026-02", "2026-01"], "Monthly keeps its own choice");
+  p.selectYear(2025);
   assert.deepEqual(p.dates(), ["2025-12", "2025-11", "2025-03"]);
   assert.equal(p.totalCost(), "$35.00");
-  p.selectYear(2026);
-  assert.deepEqual(p.dates(), ["2026-10", "2026-02", "2026-01"]);
-  assert.equal(p.totalCost(), "$41.00");
+  p.clickTab("daily");
+  assert.equal(p.totalCost(), "$35.00", "and Daily still holds 2025");
   p.clickTab("weekly");
   assert.ok(p.dates().every(d => d.startsWith("2026-")));
 });
@@ -278,7 +283,7 @@ test("the Today tab ignores the year (the drop-down is disabled there)", () => {
   p.clickTab("daily");
   p.selectYear(2025);
   p.clickTab("today");
-  assert.equal(p.yearDisabled(), true);
+  assert.equal(p.periodHidden(), true);
   assert.deepEqual(p.cards().max, ["Max cost / day · 2026-10-01", "$4.00"], "still the last 30 days of 2026, not the selected 2025");
 });
 
@@ -301,6 +306,7 @@ test("a week crossing New Year: every year's Weekly total equals its Daily total
 
 test("data that starts just after New Year does not create a year with nothing in it", () => {
   const p = openPage([D("2026-01-02", 7), D("2026-10-01", 4)]); // Monday-start week of 2025-12-29 holds Jan 2
+  p.clickTab("daily");
   assert.deepEqual(p.yearOptions(), [{ year: "2026", selected: true }]);
   p.clickTab("weekly");
   assert.equal(p.totalCost(), "$11.00");
@@ -561,19 +567,17 @@ test("Projects tab: chart = the biggest folders split by model, the rest as one 
   assert.equal(d.datasets[0].data.reduce((a, b) => a + b, 0), many.reduce((s, r) => s + r.cost, 0));
 });
 
-test("Projects tab: controls — year drop-down hidden, period chips shown; other tabs get them back", () => {
+test("Projects tab: controls — period chips shown (the drop-down waits for a chip other than All); other tabs get the drop-down without chips", () => {
   const p = projectsPage();
-  assert.equal(p.yearHidden(), true);
-  assert.equal(p.yearDisabled(), true);
+  assert.equal(p.periodHidden(), true, "chip All: nothing to choose");
   assert.equal(p.rangeHidden(), false);
   p.clickTab("daily");
-  assert.equal(p.yearHidden(), false);
-  assert.equal(p.yearDisabled(), false);
+  assert.equal(p.periodHidden(), false);
   assert.equal(p.rangeHidden(), true);
   assert.equal(p.lastHeaderHidden(), true);
   assert.equal(p.header(), "Period");
   p.clickTab("today");
-  assert.equal(p.yearDisabled(), true);
+  assert.equal(p.periodHidden(), true);
   assert.equal(p.rangeHidden(), true);
 });
 
@@ -1156,7 +1160,7 @@ test("Sessions tab: one row per session, the most recently active first, with it
   assert.equal(t[2].title, "~/ok/lib · main · bbbbbbbb");
   assert.equal(p.rangeHidden(), false);
   assert.equal(p.lastHeaderHidden(), false);
-  assert.equal(p.yearHidden(), true);
+  assert.equal(p.periodHidden(), true, "chip All");
 });
 
 test("Sessions tab: the period chips use the day of a session's LAST message and count the whole session", () => {
@@ -1359,7 +1363,7 @@ test("Agents: the years follow the agent on screen", () => {
   assert.deepEqual(p.yearOptions().map(o => o.year), ["2026"]);
   p.chooseAgent("gemini");
   assert.deepEqual(p.yearOptions().map(o => o.year), ["2026", "2025"], "Gemini has December 2025 as well");
-  assert.deepEqual(p.yearOptions().find(o => o.selected).year, "2026", "the current year is chosen again");
+  assert.equal(p.periodValue(), "r:7d", "the switch goes back to the tab's default window");
   p.selectYear(2025);
   assert.equal(p.totalCost(), "$70.00");
   p.chooseAgent("claude");
@@ -1536,8 +1540,10 @@ test("Print: the printed page says which tab and which period it shows (the cont
   p.selectYear(2025);
   assert.equal(p.printContext(), "Daily · year 2025");
   p.clickTab("weekly");
+  p.selectYear(2025);
   assert.equal(p.printContext(), "Weekly · year 2025");
   p.clickTab("monthly");
+  p.selectYear(2025);
   assert.equal(p.printContext(), "Monthly · year 2025");
   p.clickTab("projects");
   assert.equal(p.printContext(), "Projects · all time");
@@ -1602,14 +1608,14 @@ test("Period navigator: the entries depend on the chip, newest first, the rollin
   assert.equal(p.periodHidden(), true);
 });
 
-test("Period navigator: the drop-down exists only on the Projects and Sessions tabs", () => {
+test("Period navigator: one drop-down for every tab but Today; on Projects and Sessions it waits for a chip other than All", () => {
   const p = bothPage();
+  assert.equal(p.periodHidden(), true, "Projects, chip All");
   p.clickRange("30d");
   assert.equal(p.periodHidden(), false);
   p.clickTab("sessions");
   assert.equal(p.periodHidden(), false);
-  p.clickTab("daily");
-  assert.equal(p.periodHidden(), true);
+  for (const tab of ["daily", "weekly", "monthly"]) { p.clickTab(tab); assert.equal(p.periodHidden(), false, tab); }
   p.clickTab("today");
   assert.equal(p.periodHidden(), true);
 });
@@ -1730,4 +1736,112 @@ test("Period navigator: the print header names the chosen window", () => {
   p.firePrint("beforeprint");
   assert.equal(p.printContext(), "Sessions · September");
   p.firePrint("afterprint");
+});
+
+// ---- Daily / Weekly / Monthly: the "Last …" windows and the years in the same drop-down --------------------------------------
+// NOW = Thursday 2026-10-08, Monday weeks. Window starts: 7 days 10-02, 30 days 09-09, 90 days 07-11, 6 months 04-09.
+// Every row sits one day before or exactly on a boundary, and each costs a power of two so a total names the rows behind it.
+const WIN_ROWS = [D("2025-12-30", 1), D("2026-04-08", 2), D("2026-04-09", 4), D("2026-07-10", 8), D("2026-07-11", 16), D("2026-09-08", 32), D("2026-09-09", 64), D("2026-10-01", 128), D("2026-10-02", 256), D("2026-10-08", 512)];
+const winPage = (view, opts = {}) => { const p = openPage(WIN_ROWS, { keepDefaults: true, ...opts }); p.clickTab(view); return p; };
+const pickOn = (p, key) => { p.pickPeriod(key); return p.dates(); };
+
+test("Window drop-down: Last … entries first, then the years; each tab opens on its first entry", () => {
+  const daily = winPage("daily");
+  assert.deepEqual(daily.periodOptions(), [["r:7d", "Last 7 days"], ["r:30d", "Last 30 days"], ["r:90d", "Last 90 days"], ["r:6m", "Last 6 months"], ["y:2026", "2026"], ["y:2025", "2025"]]);
+  assert.equal(daily.periodValue(), "r:7d");
+  const weekly = winPage("weekly");
+  assert.deepEqual(weekly.periodOptions(), [["r:30d", "Last month"], ["r:90d", "Last quarter"], ["r:6m", "Last 6 months"], ["y:2026", "2026"], ["y:2025", "2025"]]);
+  assert.equal(weekly.periodValue(), "r:30d");
+  const monthly = winPage("monthly");
+  assert.deepEqual(monthly.periodOptions(), [["r:3m", "Last quarter"], ["r:6m", "Last 6 months"], ["y:2026", "2026"], ["y:2025", "2025"]]);
+  assert.equal(monthly.periodValue(), "r:3m");
+  assert.equal(winPage("today").periodHidden(), true);
+});
+
+test("Window drop-down, Daily: rolling windows include their first day and today, nothing before", () => {
+  const p = winPage("daily");
+  assert.deepEqual(p.dates(), ["2026-10-08", "2026-10-02"], "7 days: 10-02 is the first day, 10-01 is out");
+  assert.equal(p.totalCost(), "$768.00");
+  assert.deepEqual(pickOn(p, "r:30d"), ["2026-10-08", "2026-10-02", "2026-10-01", "2026-09-09"], "09-08 is out");
+  assert.deepEqual(pickOn(p, "r:90d"), ["2026-10-08", "2026-10-02", "2026-10-01", "2026-09-09", "2026-09-08", "2026-07-11"], "07-10 is out");
+  assert.deepEqual(pickOn(p, "r:6m"), ["2026-10-08", "2026-10-02", "2026-10-01", "2026-09-09", "2026-09-08", "2026-07-11", "2026-07-10", "2026-04-09"], "six months back: 04-09 in, 04-08 out");
+  assert.equal(p.totalCost(), "$1020.00");
+});
+
+test("Window drop-down, Daily: years — the current one up to today, an earlier one whole", () => {
+  const p = winPage("daily");
+  assert.equal(pickOn(p, "y:2026").length, 9);
+  assert.equal(p.totalCost(), "$1022.00");
+  assert.deepEqual(pickOn(p, "y:2025"), ["2025-12-30"]);
+  assert.equal(p.totalCost(), "$1.00");
+});
+
+test("Window drop-down: the cards, the chart and the print header follow the window", () => {
+  const p = winPage("daily");
+  assert.deepEqual(p.cards().max, ["Max cost / day · 2026-10-08", "$512.00"]);
+  assert.equal(p.cards().avg[0], "Avg cost / day · 2 days");
+  assert.deepEqual([...p.bar().data.labels], ["2026-10-02", "2026-10-08"]);
+  p.firePrint("beforeprint");
+  assert.equal(p.printContext(), "Daily · last 7 days");
+  p.firePrint("afterprint");
+  p.pickPeriod("y:2025");
+  p.firePrint("beforeprint");
+  assert.equal(p.printContext(), "Daily · year 2025");
+  p.firePrint("afterprint");
+});
+
+test("Window drop-down, Weekly: whole weeks that touch the window", () => {
+  const p = winPage("weekly");
+  assert.deepEqual(p.dates(), ["2026-10-05", "2026-09-28", "2026-09-07"], "last month starts 09-09: the week of 09-07 touches it and is listed whole");
+  assert.equal(p.totalCost(), "$992.00");
+  assert.deepEqual(pickOn(p, "r:90d"), ["2026-10-05", "2026-09-28", "2026-09-07", "2026-07-06"], "the week of 07-06 reaches 07-11");
+  assert.deepEqual(pickOn(p, "r:6m"), ["2026-10-05", "2026-09-28", "2026-09-07", "2026-07-06", "2026-04-06"]);
+  assert.equal(p.totalCost(), "$1022.00");
+  assert.deepEqual(pickOn(p, "y:2025"), ["2025-12-29"]);
+});
+
+test("Window drop-down, Monthly: a quarter is three calendar months with the current one, 6 months are six", () => {
+  const p = winPage("monthly");
+  assert.deepEqual(p.dates(), ["2026-10", "2026-09"], "Aug, Sep, Oct — August has no usage");
+  assert.equal(p.totalCost(), "$992.00");
+  assert.deepEqual(pickOn(p, "r:6m"), ["2026-10", "2026-09", "2026-07"], "May … Oct: April is out");
+  assert.equal(p.totalCost(), "$1016.00");
+  assert.deepEqual(pickOn(p, "y:2026"), ["2026-10", "2026-09", "2026-07", "2026-04"]);
+});
+
+test("Window drop-down: six months back is clamped to the length of that month", () => {
+  const rows = [D("2026-02-28", 1), D("2026-03-01", 2), D("2026-08-31", 4)];
+  const p = openPage(rows, { keepDefaults: true, now: new Date(2026, 7, 31, 12) });
+  p.clickTab("daily");
+  assert.deepEqual(pickOn(p, "r:6m"), ["2026-08-31", "2026-03-01"], "Aug 31 minus six months is Feb 28 (the month has no 31st); the window starts the day after");
+});
+
+test("Window drop-down: every tab remembers its own choice, and a tool switch goes back to the defaults", () => {
+  const p = winPage("daily");
+  p.pickPeriod("r:30d");
+  p.clickTab("monthly");
+  assert.equal(p.periodValue(), "r:3m", "Monthly has its own");
+  p.pickPeriod("y:2025");
+  p.clickTab("daily");
+  assert.equal(p.periodValue(), "r:30d");
+  p.clickTab("monthly");
+  assert.equal(p.periodValue(), "y:2025");
+  const q = twoAgents({ keepDefaults: true });
+  q.clickTab("daily");
+  q.pickPeriod("r:6m");
+  q.chooseAgent("gemini");
+  assert.equal(q.periodValue(), "r:7d");
+});
+
+test("Window drop-down, Weekly: a week that ends exactly on the first day of the window is listed", () => {
+  // Monday 2026-10-12: the last 30 days start on Sunday 2026-09-13, the last day of the week of 09-07
+  const p = openPage([D("2026-09-08", 1), D("2026-09-06", 2), D("2026-10-12", 4)], { keepDefaults: true, now: new Date(2026, 9, 12, 12) });
+  p.clickTab("weekly");
+  assert.deepEqual(p.dates(), ["2026-10-12", "2026-09-07"], "the week of 09-07 ends on 09-13 and is in; the week of 08-31 (ends 09-06) is out");
+});
+
+test("Window drop-down, Daily: a day after today is not part of a window that ends today", () => {
+  const p = openPage([D("2026-10-08", 1), D("2026-10-09", 2)], { keepDefaults: true });
+  p.clickTab("daily");
+  assert.deepEqual(p.dates(), ["2026-10-08"]);
 });

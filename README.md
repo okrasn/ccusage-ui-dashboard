@@ -19,7 +19,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 ## Features
 
 **Views**
-- **Today · Daily · Weekly · Monthly** with a year drop-down (right of the tabs, from all years in your data) and the week start following your locale (or `config.json`). Today breaks the day down **by project**: one table row and one stacked bar per project (the folder each message was written from), plus a **Total** bar to compare with the average line.
+- **Today · Daily · Weekly · Monthly** with one period drop-down (right of the tabs, hidden on Today): Daily opens on the last 7 days (also 30 / 90 days, 6 months), Weekly on the last month, Monthly on the last quarter, then every year of your data (this year up to today, earlier years whole) and the week start following your locale (or `config.json`). Today breaks the day down **by project**: one table row and one stacked bar per project (the folder each message was written from), plus a **Total** bar to compare with the average line.
 - **Projects** — everything spent per project for 1 day / 7 days / 30 days / 90 days / 1 year / all time, as an expandable **folder tree**: a row adds up everything below it, chains of folders are folded (`~/ok/code_p/app`), a folder with usage of its own lists it first as ".. (this folder)", and branches holding at least 20% of the spend start open; click a row to open or close it.
 - **Sessions** — one row per Claude Code session, the unit of work (its title, cost, tokens, active time, `$/h`, last activity), with the git branch and the number of linked pull requests as a grey line under the title (details on hover). Shows how much of the cost **subagents** caused and how much of the output was **thinking**. Needs the built-in reader; titles are optional (`sessionTitles`).
 - **Total row** at the top of every table; **Min / Avg / Max** cards with the date (or the project / session) of the cheapest and most expensive row; a **stacked bar chart by model** with a dashed red **average line** and stable model colours; a **doughnut** of cost by model; token columns shown compactly (`10.2k`, `4.3M`, `1.4B`, exact value on hover).
@@ -49,7 +49,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 
 ![Daily](./docs/daily.jpg)
 
-**Projects** — an expandable folder tree: a folder adds up everything below it, with period chips from 1 day to all time. On Projects and Sessions a drop-down next to the chips picks *which* window to look at: the rolling one ("Last 30 days", the default) or an earlier day, week (`Oct 12-18`), month, quarter (`Q3 · Jul - Sep`) or year that has data.
+**Projects** — an expandable folder tree: a folder adds up everything below it, with period chips from 1 day to all time. On Projects and Sessions the same drop-down, next to the chips, picks *which* window to look at: the rolling one ("Last 30 days", the default) or an earlier day, week (`Oct 12-18`), month, quarter (`Q3 · Jul - Sep`) or year that has data.
 
 ![Projects](./docs/projects.jpg)
 

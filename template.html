@@ -212,7 +212,6 @@
       <button class="tab" id="tab-projects" data-view="projects">Projects</button>
       <button class="tab" id="tab-sessions" data-view="sessions">Sessions</button>
     </div>
-    <select id="year-select" class="year-select" title="Filter by year"></select>
     <div class="range-wrap">
       <select id="period-select" class="year-select" title="Choose the period" aria-label="Period" hidden></select>
       <div class="range" id="range-group" hidden>
@@ -353,9 +352,7 @@ function rowsForView(view) {
     const t = todayStr();
     return (VIEW.daily || []).filter(r => r.date === t);
   }
-  const key = KEY_BY_VIEW[view];
-  const rows = VIEW[view] || [];
-  return rows.filter(r => (r[key] || "").startsWith(selectedYear + "-"));
+  return (VIEW[view] || []).filter(calChosen(view).keep); // the window picked in the period drop-down
 }
 
 function collectYears() {
@@ -372,7 +369,6 @@ function collectYears() {
 
 let YEARS = collectYears();
 const currentYear = String(new Date().getFullYear());
-let selectedYear = YEARS.includes(currentYear) ? currentYear : (YEARS[0] || currentYear);
 
 function aggregateByModel(rows) {
   const map = new Map();
@@ -382,7 +378,7 @@ function aggregateByModel(rows) {
   return [...map.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-// Min / Avg / Max cost cards. Daily, Weekly and Monthly use every row of the table below (current year); the Today
+// Min / Avg / Max cost cards. Daily, Weekly and Monthly use every row of the table below (the chosen window); the Today
 // tab would only ever have one row, so it uses the last 30 calendar days of daily data (days that have usage).
 const STAT_UNIT = { today: "day", daily: "day", weekly: "week", monthly: "month" };
 function statRows(view, rows) {
@@ -642,11 +638,11 @@ const totalRowHtml = (label, t, models, lastDate, time) => `
     `;
 
 // ---- printing ----------------------------------------------------------------------------------------------
-// What a printed page says about itself: the controls that carry the year or the period (tabs, year drop-down, chips) are not
+// What a printed page says about itself: the controls that carry the period (tabs, period drop-down, chips) are not
 // printed, so the tab and its period are written out — under the heading and, on every page, in the page header.
 const VIEW_NAME = { today: "Today", daily: "Daily", weekly: "Weekly", monthly: "Monthly", projects: "Projects", sessions: "Sessions" };
 function printContext(view) {
-  const period = view === "today" ? todayStr() : view === "projects" || view === "sessions" ? periodWindow().text : `year ${selectedYear}`;
+  const period = view === "today" ? todayStr() : view === "projects" || view === "sessions" ? periodWindow().text : calChosen(view).text;
   return `${VIEW_NAME[view]} · ${period}`;
 }
 function renderPrintContext(view) {
@@ -684,12 +680,10 @@ window.addEventListener("afterprint", () => {
 });
 document.getElementById("print-btn").addEventListener("click", () => window.print());
 
-// Controls that depend on the tab: the year drop-down (not on Today, hidden on Projects / Sessions), the period chips
-// (Projects and Sessions) and the sessions strip (Sessions only)
+// Controls that depend on the tab: the period drop-down (every tab but Today), the period chips (Projects and Sessions)
+// and the sessions strip (Sessions only)
 function syncControls(view) {
   const periodView = view === "projects" || view === "sessions";
-  yearSelect.disabled = view === "today" || periodView;
-  yearSelect.hidden = periodView;
   document.getElementById("range-group").hidden = !periodView;
   fillPeriods(view);
   document.getElementById("session-strip").hidden = view !== "sessions";
@@ -847,9 +841,61 @@ function periodEntries(range, days) {
   return [{ key: "last", label: rolling[0].toUpperCase() + rolling.slice(1), text: rolling, start: rangeStart(range), end: today }, ...entries];
 }
 
-// rebuilds the drop-down for the tab on screen; a choice the new list does not hold (other chip, other tab or tool) goes back to "last"
+// Daily, Weekly and Monthly: the "Last …" windows (rolling, ending today) first, then the years. Each entry carries `keep(row)`,
+// the test a row of the tab's table must pass. `n` is a number of days, or "6m" = six calendar months back (same day, +1).
+// Weekly keeps whole weeks that touch the window; Monthly counts calendar months, the current one included (n months).
+const CAL_LAST = {
+  daily: [["r:7d", "Last 7 days", 7], ["r:30d", "Last 30 days", 30], ["r:90d", "Last 90 days", 90], ["r:6m", "Last 6 months", "6m"]],
+  weekly: [["r:30d", "Last month", 30], ["r:90d", "Last quarter", 90], ["r:6m", "Last 6 months", "6m"]],
+  monthly: [["r:3m", "Last quarter", 3], ["r:6m", "Last 6 months", 6]],
+};
+const calChoice = {}; // view → key of the entry chosen on that tab (missing = the tab's first entry)
+
+// the same day of the month n months ago (clamped to that month's length), plus one day: 2026-10-19 → 2026-04-20 for n = 6
+function monthsBack(now, n) {
+  const m = now.getMonth() - n;
+  const last = new Date(now.getFullYear(), m + 1, 0).getDate();
+  return new Date(now.getFullYear(), m, Math.min(now.getDate(), last) + 1);
+}
+
+function calEntries(view) {
+  const now = new Date();
+  const today = dayKey(now);
+  const key = KEY_BY_VIEW[view];
+  const monthKey = d => dayKey(d).slice(0, 7);
+  const last = CAL_LAST[view].map(([k, label, n]) => {
+    let keep;
+    if (view === "monthly") {
+      const from = monthKey(new Date(now.getFullYear(), now.getMonth() - (n - 1), 1));
+      keep = r => r.month >= from && r.month <= monthKey(now);
+    } else {
+      const start = dayKey(n === "6m" ? monthsBack(now, 6) : shiftDate(now, -(n - 1)));
+      keep = view === "daily" ? r => r.date >= start && r.date <= today
+        : r => dayKey(periodOf("7d", r.week).to) >= start && r.week <= today; // a week is listed when any of its days is in the window
+    }
+    return { key: k, label, text: label.toLowerCase(), keep };
+  });
+  const years = (YEARS.length ? YEARS : [currentYear]).map(y => ({ key: "y:" + y, label: y, text: "year " + y, keep: r => (r[key] || "").startsWith(y + "-") }));
+  return [...last, ...years];
+}
+
+// the entry on screen for a Daily / Weekly / Monthly tab (the first one until the user chooses)
+function calChosen(view) {
+  const list = calEntries(view);
+  return list.find(e => e.key === calChoice[view]) ?? list[0];
+}
+
+// rebuilds the drop-down for the tab on screen; a choice the new list does not hold (other chip, other tab or tool) goes back to the first entry
 function fillPeriods(view) {
   const sel = document.getElementById("period-select");
+  if (CAL_LAST[view]) {
+    const list = calEntries(view);
+    if (!list.some(e => e.key === calChoice[view])) calChoice[view] = list[0].key;
+    sel.hidden = false;
+    sel.innerHTML = list.map(o => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join("");
+    sel.value = calChoice[view];
+    return;
+  }
   const on = (view === "projects" || view === "sessions") && projectRange !== "all";
   sel.hidden = !on;
   if (!on) return;
@@ -1143,28 +1189,16 @@ function renderSessions() {
   });
 }
 
-const yearSelect = document.getElementById("year-select");
-function fillYears() {
-  yearSelect.innerHTML = YEARS.map(y => `<option value="${y}"${y === selectedYear ? " selected" : ""}>${y}</option>`).join("")
-    || `<option value="${selectedYear}" selected>${selectedYear}</option>`;
-}
-fillYears();
-
 function currentView() {
   const active = document.querySelector(".tab.active");
   return active ? active.dataset.view : "today";
 }
 
-yearSelect.addEventListener("change", () => {
-  selectedYear = yearSelect.value;
-  render(currentView());
-});
-
 document.querySelectorAll(".tab").forEach(btn => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
-    render(btn.dataset.view); // also syncs the year drop-down / period chips for this tab
+    render(btn.dataset.view); // also syncs the period drop-down / chips for this tab
   });
 });
 
@@ -1178,9 +1212,10 @@ document.querySelectorAll(".chip").forEach(btn => {
 });
 const periodSelect = document.getElementById("period-select");
 periodSelect.addEventListener("change", () => {
-  projectPeriod = periodSelect.value;
-  treeToggles.clear();
-  render(currentView());
+  const view = currentView();
+  if (CAL_LAST[view]) calChoice[view] = periodSelect.value;
+  else { projectPeriod = periodSelect.value; treeToggles.clear(); }
+  render(view);
 });
 
 
@@ -1210,8 +1245,7 @@ function useAgent(id) {
   HAS_TIME = !!VIEW.time;
   HAS_SESSIONS = Array.isArray(VIEW.sessions) && VIEW.sessions.length > 0;
   YEARS = collectYears();
-  selectedYear = YEARS.includes(currentYear) ? currentYear : (YEARS[0] || currentYear);
-  fillYears();
+  for (const view of Object.keys(calChoice)) delete calChoice[view]; // every tab starts from its default window
   treeToggles.clear();
   syncAgentChrome();
   const tab = document.querySelector(".tab.active");
