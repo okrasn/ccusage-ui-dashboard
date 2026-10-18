@@ -61,9 +61,11 @@ test("config.json weekStart is applied", async () => {
   writeFileSync(config, '{"weekStart":"sunday"}');
   await main(["--no-open", "--template", template, "--out", out, "--config", config], deps);
   assert.equal(dataOf(readFileSync(out, "utf8")).weekly[0].week, "2026-10-04");
+  assert.equal(dataOf(readFileSync(out, "utf8")).weekStartDay, "sunday", "the page needs the same week start for its period drop-down");
   writeFileSync(config, '{"weekStart":"monday"}');
   await main(["--no-open", "--template", template, "--out", out, "--config", config], deps);
   assert.equal(dataOf(readFileSync(out, "utf8")).weekly[0].week, "2026-10-05");
+  assert.equal(dataOf(readFileSync(out, "utf8")).weekStartDay, "monday");
 });
 
 test("--no-summary and --no-open are honoured; a failed browser launch does not fail the build", async () => {

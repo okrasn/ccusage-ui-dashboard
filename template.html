@@ -214,6 +214,7 @@
     </div>
     <select id="year-select" class="year-select" title="Filter by year"></select>
     <div class="range-wrap">
+      <select id="period-select" class="year-select" title="Choose the period" aria-label="Period" hidden></select>
       <div class="range" id="range-group" hidden>
         <button class="chip" data-range="1d">1d</button>
         <button class="chip" data-range="7d">7d</button>
@@ -645,7 +646,7 @@ const totalRowHtml = (label, t, models, lastDate, time) => `
 // printed, so the tab and its period are written out — under the heading and, on every page, in the page header.
 const VIEW_NAME = { today: "Today", daily: "Daily", weekly: "Weekly", monthly: "Monthly", projects: "Projects", sessions: "Sessions" };
 function printContext(view) {
-  const period = view === "today" ? todayStr() : view === "projects" || view === "sessions" ? RANGE_TEXT[projectRange] : `year ${selectedYear}`;
+  const period = view === "today" ? todayStr() : view === "projects" || view === "sessions" ? periodWindow().text : `year ${selectedYear}`;
   return `${VIEW_NAME[view]} · ${period}`;
 }
 function renderPrintContext(view) {
@@ -690,6 +691,7 @@ function syncControls(view) {
   yearSelect.disabled = view === "today" || periodView;
   yearSelect.hidden = periodView;
   document.getElementById("range-group").hidden = !periodView;
+  fillPeriods(view);
   document.getElementById("session-strip").hidden = view !== "sessions";
   document.getElementById("th-last").hidden = !periodView;
   document.getElementById("th-time").hidden = !HAS_TIME;
@@ -782,6 +784,88 @@ function rangeStart(key) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (days - 1)).toLocaleDateString("sv-SE");
 }
 
+// ---- period navigator --------------------------------------------------------------------------------------
+// The chips pick the SIZE of the window (day, week, month, quarter, year); the drop-down next to them picks WHICH one.
+// First entry = the rolling window that ends today (what the chip alone always meant, and the default); then the calendar
+// periods that hold data (of the tab on screen), newest first, plus the current one even when it is empty.
+// Day keys are local YYYY-MM-DD strings, like everywhere else on the page.
+const WEEK_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const WEEK_START = WEEK_NAMES.includes(DATA.weekStartDay) ? WEEK_NAMES.indexOf(DATA.weekStartDay) : 1; // Monday when the payload has none
+let projectPeriod = "last"; // key of the chosen entry: "last" = rolling window, else d: / w: / m: / q: / y: + the period
+let periodList = [];        // [{key, label, text, start, end}] for the tab and chip on screen, rebuilt by fillPeriods
+
+const dayKey = d => d.toLocaleDateString("sv-SE");
+const dayDate = s => new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+const shiftDate = (d, days) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+const fmtDay = (d, opts) => d.toLocaleDateString("en-US", opts);
+
+// the calendar period of size `range` that holds `day`: its key and its first and last day (Dates)
+function periodOf(range, day) {
+  const d = dayDate(day), y = d.getFullYear(), m = d.getMonth();
+  if (range === "1d") return { key: "d:" + day, from: d, to: d };
+  if (range === "7d") {
+    const from = shiftDate(d, -((d.getDay() - WEEK_START + 7) % 7));
+    return { key: "w:" + dayKey(from), from, to: shiftDate(from, 6) };
+  }
+  if (range === "30d") return { key: `m:${y}-${String(m + 1).padStart(2, "0")}`, from: new Date(y, m, 1), to: new Date(y, m + 1, 0) };
+  if (range === "90d") {
+    const q = Math.floor(m / 3);
+    return { key: `q:${y}-Q${q + 1}`, from: new Date(y, q * 3, 1), to: new Date(y, q * 3 + 3, 0) };
+  }
+  return { key: "y:" + y, from: new Date(y, 0, 1), to: new Date(y, 11, 31) };
+}
+
+// the year is named only when it is not the current one (a week across New Year names both)
+function periodLabel(range, p, now) {
+  const y0 = p.from.getFullYear(), y1 = p.to.getFullYear(), other = y0 !== now.getFullYear();
+  const mon = d => fmtDay(d, { month: "short" });
+  if (range === "1d") return dayKey(p.from) === dayKey(shiftDate(now, -1)) ? "Yesterday" : fmtDay(p.from, { weekday: "short", month: "short", day: "numeric", ...(other ? { year: "numeric" } : {}) });
+  if (range === "7d") {
+    if (y0 !== y1) return `${mon(p.from)} ${p.from.getDate()}, ${y0} - ${mon(p.to)} ${p.to.getDate()}, ${y1}`;
+    const span = p.from.getMonth() === p.to.getMonth() ? `${mon(p.from)} ${p.from.getDate()}-${p.to.getDate()}` : `${mon(p.from)} ${p.from.getDate()} - ${mon(p.to)} ${p.to.getDate()}`;
+    return other ? `${span}, ${y0}` : span;
+  }
+  if (range === "30d") return fmtDay(p.from, { month: "long", ...(other ? { year: "numeric" } : {}) });
+  if (range === "90d") return `Q${p.from.getMonth() / 3 + 1} · ${mon(p.from)} - ${mon(p.to)}${other ? " " + y0 : ""}`;
+  return String(y0);
+}
+
+// the drop-down entries for chip `range`, given the days that hold data
+function periodEntries(range, days) {
+  const now = new Date();
+  const today = dayKey(now);
+  const wanted = new Set(days.filter(d => d <= today));
+  if (range === "1d") wanted.delete(today); else wanted.add(today); // for one day the rolling entry already is today
+  const periods = new Map();
+  for (const day of wanted) { const p = periodOf(range, day); periods.set(p.key, p); }
+  const rolling = RANGE_TEXT[range];
+  const entries = [...periods.values()].sort((a, b) => dayKey(b.from).localeCompare(dayKey(a.from))).map(p => {
+    const label = periodLabel(range, p, now);
+    const end = dayKey(p.to);
+    return { key: p.key, label, text: label === "Yesterday" ? "yesterday" : label, start: dayKey(p.from), end: end < today ? end : today };
+  });
+  return [{ key: "last", label: rolling[0].toUpperCase() + rolling.slice(1), text: rolling, start: rangeStart(range), end: today }, ...entries];
+}
+
+// rebuilds the drop-down for the tab on screen; a choice the new list does not hold (other chip, other tab or tool) goes back to "last"
+function fillPeriods(view) {
+  const sel = document.getElementById("period-select");
+  const on = (view === "projects" || view === "sessions") && projectRange !== "all";
+  sel.hidden = !on;
+  if (!on) return;
+  const days = view === "projects" ? (VIEW.projects ?? []).map(p => p.date) : (VIEW.sessions ?? []).map(s => dateOfMs(s.t1));
+  periodList = periodEntries(projectRange, [...new Set(days)]);
+  if (!periodList.some(o => o.key === projectPeriod)) projectPeriod = "last";
+  sel.innerHTML = periodList.map(o => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join("");
+  sel.value = projectPeriod;
+}
+
+// the window of the Projects / Sessions tab: {start, end, text}, both ends inclusive
+function periodWindow() {
+  const chosen = projectRange === "all" ? null : periodList.find(o => o.key === projectPeriod);
+  return chosen ?? { start: rangeStart(projectRange), end: todayStr(), text: RANGE_TEXT[projectRange] };
+}
+
 const emptyTotals = () => ({ totalCost: 0, inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, seconds: 0, timeCost: 0, timeKnown: false, models: new Map(), lastDate: "" });
 function addTotals(a, b) {
   a.totalCost += b.totalCost;
@@ -867,11 +951,10 @@ function visibleTreeRows(flat) {
 }
 
 function renderProjects() {
-  const start = rangeStart(projectRange);
-  const end = todayStr();
-  const flat = projectRows(p => p.date >= start && p.date <= end);
+  const w = periodWindow();
+  const flat = projectRows(p => p.date >= w.start && p.date <= w.end);
   document.getElementById("th-first").textContent = "Project";
-  document.getElementById("bar-title").textContent = `Cost per project, ${RANGE_TEXT[projectRange]} (by model)`;
+  document.getElementById("bar-title").textContent = `Cost per project, ${w.text} (by model)`;
   document.querySelectorAll(".chip").forEach(b => b.classList.toggle("active", b.dataset.range === projectRange));
 
   // cards: cheapest / average / most expensive project of the period (unattributed usage is not a project)
@@ -912,10 +995,10 @@ function renderProjects() {
   });
 
   renderCache(flat);
-  renderProjectTable(flat);
+  renderProjectTable(flat, w);
 }
 
-function renderProjectTable(flat) {
+function renderProjectTable(flat, w) {
   const tbody = document.querySelector("#tbl tbody");
   tbody.innerHTML = "";
   if (!flat.length) {
@@ -927,7 +1010,7 @@ function renderProjectTable(flat) {
   const all = flat.reduce((t, r) => addTotals(t, totalsOfRow(r)), emptyTotals());
   const totalTr = document.createElement("tr");
   totalTr.className = "total";
-  totalTr.innerHTML = totalRowHtml("Total", all, [...all.models.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m), all.lastDate, HAS_TIME ? rangeTime(rangeStart(projectRange), todayStr()) : undefined);
+  totalTr.innerHTML = totalRowHtml("Total", all, [...all.models.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m), all.lastDate, HAS_TIME ? rangeTime(w.start, w.end) : undefined);
   tbody.appendChild(totalTr);
   visibleTreeRows(flat).forEach(r => {
     const tr = document.createElement("tr");
@@ -936,7 +1019,7 @@ function renderProjectTable(flat) {
     const mark = r.hasKids ? (r.open ? "▾" : "▸") : "";
     tr.innerHTML = totalRowHtml(`<span class="twisty">${mark}</span>${esc(maskName(r.label))}`, r.total, models, r.total.lastDate, { seconds: r.total.timeKnown ? r.total.seconds : null, cost: r.total.timeCost, partial: false })
       .replace("<td>", `<td title="${esc(maskName(r.path))}" style="padding-left:${10 + r.depth * 18}px">`); // padding (not margin): wrapped names stay indented
-    if (r.hasKids) tr.addEventListener("click", () => { treeToggles.set(r.id, !r.open); renderProjectTable(flat); });
+    if (r.hasKids) tr.addEventListener("click", () => { treeToggles.set(r.id, !r.open); renderProjectTable(flat, w); });
     tbody.appendChild(tr);
   });
 }
@@ -990,14 +1073,13 @@ function sessionGroups(list) {
 }
 
 function renderSessions() {
-  const start = rangeStart(projectRange);
-  const end = todayStr();
-  const list = VIEW.sessions.filter(s => { const d = dateOfMs(s.t1); return d >= start && d <= end; });
+  const w = periodWindow();
+  const list = VIEW.sessions.filter(s => { const d = dateOfMs(s.t1); return d >= w.start && d <= w.end; });
   // the table lists the most recently active session first; the chart shows the most expensive ones
   const groups = sessionGroups(list).sort((a, b) => b.lastMs - a.lastMs || b.totalCost - a.totalCost || a.label.localeCompare(b.label));
   const byCost = [...groups].sort((a, b) => b.totalCost - a.totalCost || b.lastMs - a.lastMs || a.label.localeCompare(b.label));
   document.getElementById("th-first").textContent = "Session";
-  document.getElementById("bar-title").textContent = `Cost per session, ${RANGE_TEXT[projectRange]}${groups.length > BARS_BEFORE_MORE ? ` — the ${BARS_BEFORE_MORE} biggest of ${groups.length}` : ""} (by model)`;
+  document.getElementById("bar-title").textContent = `Cost per session, ${w.text}${groups.length > BARS_BEFORE_MORE ? ` — the ${BARS_BEFORE_MORE} biggest of ${groups.length}` : ""} (by model)`;
   document.querySelectorAll(".chip").forEach(b => b.classList.toggle("active", b.dataset.range === projectRange));
 
   // what the period holds, session by session
@@ -1089,9 +1171,16 @@ document.querySelectorAll(".tab").forEach(btn => {
 document.querySelectorAll(".chip").forEach(btn => {
   btn.addEventListener("click", () => {
     projectRange = btn.dataset.range;
+    projectPeriod = "last"; // a new size starts from the rolling window
     treeToggles.clear();
     render(currentView()); // the same period chips serve the Projects and the Sessions tab
   });
+});
+const periodSelect = document.getElementById("period-select");
+periodSelect.addEventListener("change", () => {
+  projectPeriod = periodSelect.value;
+  treeToggles.clear();
+  render(currentView());
 });
 
 

@@ -12,14 +12,14 @@ import { classicRow } from "./helpers.mjs";
 const TEMPLATE = readFileSync(new URL("../template.html", import.meta.url), "utf8");
 const NOW = new Date(2026, 9, 8, 12, 0, 0); // local 2026-10-08
 
-function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), storage = {}, saved = [], sessions, agents, more, version } = {}) {
+function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), storage = {}, saved = [], sessions, agents, more, version, weekStartDay = "monday" } = {}) {
   const daily = normalizeDaily({ daily: dailyRows });
   const measured = new Map(time?.days ?? []); // what build.mjs does: each day's active seconds ride on its row
   for (const row of daily) if (measured.has(row.date)) row.activeSeconds = measured.get(row.date);
   const savedBy = new Map(saved); // date → estimated cache saving (what dailyFromCells attaches in the real pipeline)
   for (const row of daily) if (savedBy.has(row.date)) row.cacheSaved = savedBy.get(row.date);
   const periods = buildPeriods(daily, { weekStart: "monday" });
-  const html = renderHtml(TEMPLATE, { daily: periods.daily, weekly: periods.weekly, monthly: periods.monthly, generatedAt, unpriced: [], ...(projects ? { projects } : {}), ...(time ? { time } : {}), ...(sessions ? { sessions } : {}), ...(agents ? { agents } : {}), ...(more ? { more } : {}), ...(version ? { version } : {}) }, "");
+  const html = renderHtml(TEMPLATE, { daily: periods.daily, weekly: periods.weekly, monthly: periods.monthly, generatedAt, unpriced: [], ...(projects ? { projects } : {}), ...(time ? { time } : {}), ...(sessions ? { sessions } : {}), ...(agents ? { agents } : {}), ...(more ? { more } : {}), ...(version ? { version } : {}), ...(weekStartDay ? { weekStartDay } : {}) }, "");
   const start = html.indexOf("<script>\nconst DATA");
   const script = html.slice(start + "<script>\n".length, html.indexOf("</script>", start));
 
@@ -92,6 +92,11 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     selectYear: y => { const sel = byId("year-select"); sel.value = String(y); sel.handlers.change(); },
     yearOptions: () => [...byId("year-select").innerHTML.matchAll(/<option value="(\d{4})"( selected)?>/g)].map(m => ({ year: m[1], selected: Boolean(m[2]) })),
     yearDisabled: () => byId("year-select").disabled,
+    // the period drop-down of the Projects / Sessions tabs: [value, label] pairs, the selected value, visibility
+    periodOptions: () => [...byId("period-select").innerHTML.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(m => [m[1], m[2]]),
+    periodValue: () => byId("period-select").value,
+    periodHidden: () => byId("period-select").hidden,
+    pickPeriod: v => { const sel = byId("period-select"); sel.value = v; sel.handlers.change(); },
     // plain copies: objects created inside the vm context have another Array prototype, which strict deepEqual rejects
     header: () => byId("th-first").textContent,
     timeHeaderHidden: () => byId("th-time").hidden,
@@ -1576,4 +1581,153 @@ test("Escaping: session titles, branches, pull request repositories and tool nam
   assert.ok(entries[0][1].startsWith("&lt;img"), "and shows the tool name as text");
   p.clickPrivacy();
   assert.ok(!p.tableRows().map(r => r.html).join("").includes("<img"));
+});
+
+// ---- period navigator: the drop-down next to the period chips of the Projects / Sessions tabs ----------------------------
+// NOW is Thursday 2026-10-08; with Monday weeks the current week is Oct 5-11.
+const bothPage = (rows = PROJECT_ROWS, opts = {}) => { const p = openPage([D(TODAY, 1)], { projects: rows, sessions: SESSIONS(), time: withTime([]), ...opts }); p.clickTab("projects"); return p; };
+const optionsFor = (p, range) => { p.clickRange(range); return p.periodOptions(); };
+
+test("Period navigator: the entries depend on the chip, newest first, the rolling window first, only periods with data (plus the current one)", () => {
+  const p = projectsPage();
+  assert.equal(p.periodHidden(), true, "the default chip is All: nothing to choose");
+  assert.deepEqual(optionsFor(p, "1d"), [["last", "Today"], ["d:2026-10-07", "Yesterday"], ["d:2026-10-05", "Mon, Oct 5"], ["d:2026-09-01", "Tue, Sep 1"], ["d:2026-08-20", "Thu, Aug 20"], ["d:2026-08-15", "Sat, Aug 15"]]);
+  assert.deepEqual(optionsFor(p, "7d"), [["last", "Last 7 days"], ["w:2026-10-05", "Oct 5-11"], ["w:2026-08-31", "Aug 31 - Sep 6"], ["w:2026-08-17", "Aug 17-23"], ["w:2026-08-10", "Aug 10-16"]]);
+  assert.deepEqual(optionsFor(p, "30d"), [["last", "Last 30 days"], ["m:2026-10", "October"], ["m:2026-09", "September"], ["m:2026-08", "August"]]);
+  assert.deepEqual(optionsFor(p, "90d"), [["last", "Last 90 days"], ["q:2026-Q4", "Q4 · Oct - Dec"], ["q:2026-Q3", "Q3 · Jul - Sep"]]);
+  assert.deepEqual(optionsFor(p, "1y"), [["last", "Last 12 months"], ["y:2026", "2026"]]);
+  assert.equal(p.periodHidden(), false);
+  assert.equal(p.periodValue(), "last", "the rolling window is the default");
+  p.clickRange("all");
+  assert.equal(p.periodHidden(), true);
+});
+
+test("Period navigator: the drop-down exists only on the Projects and Sessions tabs", () => {
+  const p = bothPage();
+  p.clickRange("30d");
+  assert.equal(p.periodHidden(), false);
+  p.clickTab("sessions");
+  assert.equal(p.periodHidden(), false);
+  p.clickTab("daily");
+  assert.equal(p.periodHidden(), true);
+  p.clickTab("today");
+  assert.equal(p.periodHidden(), true);
+});
+
+test("Period navigator: the current week and month are listed even without data; other periods only with data", () => {
+  const p = projectsPage([PR("2026-09-01", "~/ok/app", 3)]);
+  assert.deepEqual(optionsFor(p, "7d"), [["last", "Last 7 days"], ["w:2026-10-05", "Oct 5-11"], ["w:2026-08-31", "Aug 31 - Sep 6"]]);
+  assert.deepEqual(optionsFor(p, "30d"), [["last", "Last 30 days"], ["m:2026-10", "October"], ["m:2026-09", "September"]]);
+  assert.deepEqual(optionsFor(p, "1y"), [["last", "Last 12 months"], ["y:2026", "2026"]]);
+});
+
+test("Period navigator: week boundaries follow weekStartDay from the payload (Monday when it is missing)", () => {
+  const mk = weekStartDay => { const p = openPage([D(TODAY, 1)], { projects: PROJECT_ROWS, weekStartDay }); p.clickTab("projects"); return p; };
+  assert.deepEqual(optionsFor(mk("sunday"), "7d"), [["last", "Last 7 days"], ["w:2026-10-04", "Oct 4-10"], ["w:2026-08-30", "Aug 30 - Sep 5"], ["w:2026-08-16", "Aug 16-22"], ["w:2026-08-09", "Aug 9-15"]]);
+  assert.equal(optionsFor(mk("monday"), "7d")[1][1], "Oct 5-11");
+  assert.equal(optionsFor(mk(false), "7d")[1][1], "Oct 5-11", "no weekStartDay in the payload: Monday");
+});
+
+test("Period navigator: labels name the year when it is not the current one; a week may span two years", () => {
+  const p = projectsPage([PR("2025-12-31", "~/x", 1), PR("2025-10-15", "~/y", 2), PR("2026-10-08", "~/z", 4)]);
+  assert.deepEqual(optionsFor(p, "1d"), [["last", "Today"], ["d:2025-12-31", "Wed, Dec 31, 2025"], ["d:2025-10-15", "Wed, Oct 15, 2025"]]);
+  assert.deepEqual(optionsFor(p, "7d"), [["last", "Last 7 days"], ["w:2026-10-05", "Oct 5-11"], ["w:2025-12-29", "Dec 29, 2025 - Jan 4, 2026"], ["w:2025-10-13", "Oct 13-19, 2025"]]);
+  assert.deepEqual(optionsFor(p, "30d"), [["last", "Last 30 days"], ["m:2026-10", "October"], ["m:2025-12", "December 2025"], ["m:2025-10", "October 2025"]]);
+  assert.deepEqual(optionsFor(p, "90d"), [["last", "Last 90 days"], ["q:2026-Q4", "Q4 · Oct - Dec"], ["q:2025-Q4", "Q4 · Oct - Dec 2025"]]);
+  assert.deepEqual(optionsFor(p, "1y"), [["last", "Last 12 months"], ["y:2026", "2026"], ["y:2025", "2025"]]);
+  p.clickRange("7d");
+  p.pickPeriod("w:2025-12-29");
+  assert.equal(p.totalCost(), "$1.00", "the week across New Year is one window");
+  p.clickRange("1y");
+  p.pickPeriod("y:2025");
+  assert.equal(p.totalCost(), "$3.00");
+});
+
+test("Period navigator: a chosen window filters Projects, both ends inclusive, and the title names it", () => {
+  const rows = [PR("2026-09-27", "~/a", 1), PR("2026-09-28", "~/b", 2), PR("2026-10-04", "~/c", 4), PR("2026-10-05", "~/d", 8)];
+  const p = projectsPage(rows);
+  p.clickRange("7d");
+  assert.equal(p.totalCost(), "$12.00", "the rolling window: Oct 2-8 holds Oct 4 and Oct 5");
+  p.pickPeriod("w:2026-09-28");
+  assert.equal(p.totalCost(), "$6.00", "Sep 28 (first day) and Oct 4 (last day) count, Sep 27 and Oct 5 do not");
+  assert.equal(p.barTitle(), "Cost per project, Sep 28 - Oct 4 (by model)");
+  p.clickRange("30d");
+  p.pickPeriod("m:2026-09");
+  assert.equal(p.totalCost(), "$3.00");
+  assert.equal(p.barTitle(), "Cost per project, September (by model)");
+  p.pickPeriod("last");
+  assert.equal(p.totalCost(), "$15.00", "back to the rolling 30 days");
+});
+
+test("Period navigator: Sessions are picked by the day of their LAST message", () => {
+  const p = bothPage();
+  p.clickTab("sessions");
+  assert.deepEqual(optionsFor(p, "30d"), [["last", "Last 30 days"], ["m:2026-10", "October"], ["m:2026-09", "September"]]);
+  p.pickPeriod("m:2026-09");
+  assert.deepEqual(labels(p), ["Total", "Docs"]);
+  assert.deepEqual(costs(p), ["$5.00", "$5.00"]);
+  assert.equal(p.barTitle(), "Cost per session, September (by model)");
+  p.pickPeriod("m:2026-10");
+  assert.deepEqual(labels(p), ["Total", "Fix login", "(untitled) bbbbbbbb"]);
+  p.clickRange("1d");
+  p.pickPeriod("d:2026-10-07");
+  assert.deepEqual(labels(p), ["Total", "(untitled) bbbbbbbb"]);
+});
+
+test("Period navigator: switching a chip, a tab or the data resets a choice that no longer applies", () => {
+  const p = bothPage();
+  p.clickRange("30d");
+  p.pickPeriod("m:2026-09");
+  assert.equal(p.periodValue(), "m:2026-09");
+  p.clickRange("7d");
+  assert.equal(p.periodValue(), "last", "a chip switch goes back to the rolling window");
+  p.clickRange("30d");
+  assert.equal(p.periodValue(), "last", "and stays there when the chip is chosen again");
+  p.pickPeriod("m:2026-09");
+  p.clickRange("30d");
+  assert.equal(p.periodValue(), "last", "clicking the chip that is already on starts over too (the key would still exist)");
+  // a day that only the Sessions tab has: on Projects the choice does not exist and falls back
+  p.clickRange("1d");
+  p.clickTab("sessions");
+  p.pickPeriod("d:2026-09-20");
+  assert.deepEqual(labels(p), ["Total", "Docs"]);
+  p.clickTab("projects");
+  assert.equal(p.periodValue(), "last");
+  assert.equal(p.barTitle(), "Cost per project, today (by model)");
+});
+
+test("Period navigator: choosing a window collapses the user's tree toggles back to the default", () => {
+  const p = projectsPage();
+  p.clickRange("30d");
+  p.pickPeriod("m:2026-10");
+  const first = p.tree()[0];
+  assert.equal(first.mark, "▾", "a big branch starts open");
+  p.clickRow(first.label);
+  assert.equal(p.tree()[0].mark, "▸", "the user closed it");
+  p.pickPeriod("m:2026-10");
+  assert.equal(p.tree()[0].mark, "▾", "a new window starts from the defaults");
+});
+
+test("Period navigator: the Total time of Projects covers the chosen window", () => {
+  const time = withTime([["2026-09-01", 3600]], [["2026-09-01", "~/ok/code_p/app", 3600]]);
+  const p = openPage([D(TODAY, 1)], { projects: PROJECT_ROWS, time });
+  p.clickTab("projects");
+  p.clickRange("30d");
+  p.pickPeriod("m:2026-09");
+  assert.equal(p.timeCells()[0], "1h");
+  p.pickPeriod("m:2026-10");
+  assert.notEqual(p.timeCells()[0], "1h", "October has no measured time");
+});
+
+test("Period navigator: the print header names the chosen window", () => {
+  const p = bothPage();
+  p.clickRange("30d");
+  p.pickPeriod("m:2026-09");
+  p.firePrint("beforeprint");
+  assert.equal(p.printContext(), "Projects · September");
+  p.firePrint("afterprint");
+  p.clickTab("sessions");
+  p.firePrint("beforeprint");
+  assert.equal(p.printContext(), "Sessions · September");
+  p.firePrint("afterprint");
 });

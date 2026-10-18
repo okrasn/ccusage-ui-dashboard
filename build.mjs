@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { AGENTS, DEFAULT_AGENT, selectAgents } from "./lib/agents/index.mjs";
-import { buildPeriods } from "./lib/aggregate.mjs";
+import { buildPeriods, weekStartName } from "./lib/aggregate.mjs";
 import { fetchDaily } from "./lib/ccusage.mjs";
 import { loadConfig } from "./lib/config.mjs";
 import { diagnose, formatDiagnosis, hasFailures } from "./lib/doctor.mjs";
@@ -157,6 +157,7 @@ export async function main(argv, deps = {}) {
   const more = Object.fromEntries(Object.entries(extra).map(([id, view]) => [id, finish(view)]));
   const payload = {
     ...finish({ daily, projects, time, sessions }),
+    weekStartDay: weekStartName(config.weekStart),
     generatedAt: now.toISOString(),
     version: readVersion(HERE),
     source,

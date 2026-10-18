@@ -49,7 +49,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 
 ![Daily](./docs/daily.jpg)
 
-**Projects** — an expandable folder tree: a folder adds up everything below it, with period chips from 1 day to all time.
+**Projects** — an expandable folder tree: a folder adds up everything below it, with period chips from 1 day to all time. On Projects and Sessions a drop-down next to the chips picks *which* window to look at: the rolling one ("Last 30 days", the default) or an earlier day, week (`Oct 12-18`), month, quarter (`Q3 · Jul - Sep`) or year that has data.
 
 ![Projects](./docs/projects.jpg)
 
@@ -200,7 +200,8 @@ Optional `config.json` next to `build.mjs` (`~/.claude/dashboard/config.json`; n
 ```
 
 - `weekStart` — `auto` (default: follows your system locale), or `sunday` … `saturday`. Weeks are
-  computed locally from daily data, so they always follow this setting regardless of the ccusage version.
+  computed locally from daily data, so they always follow this setting regardless of the ccusage version
+  (the week entries of the period drop-down on Projects / Sessions use it too).
   Note: `auto` uses the locale's region default; a custom "first day of week" set in the OS
   calendar settings is not visible to Node, so set it here explicitly if it differs.
 - `source` — `auto` (default): read the Claude Code logs, fall back to ccusage when there are no usage records;
