@@ -352,7 +352,7 @@ The dashboard is built around *agents*: an agent is one tool whose local logs it
 
 ## Customisation
 
-- **Colors** — edit the `COLORS` array in `template.html` (`<script>` block).
+- **Colors** — edit `MODEL_RAMPS` in `template.html` (`<script>` block): per theme, a [lightest, darkest] pair for each model family (the hue names the family, the lightness the tier).
 - **Footer / branding** — `<footer class="footer">` in `template.html`.
 - **Title** — `<title>` and `<h1>` in `template.html`.
 - **What min/avg/max measure** — currently `totalCost` per period; swap to

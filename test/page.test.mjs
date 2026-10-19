@@ -1914,3 +1914,75 @@ test("Period steps: the table follows the step, and Daily steps through its own 
   p.stepPeriod("prev");
   assert.equal(p.periodValue(), "r:30d");
 });
+
+// ---- model colours: the hue names the family, the lightness names the tier ------------------------------------------------
+const lum = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+const PANEL = { dark: "#171a21", light: "#ffffff" };
+const MIN_CONTRAST = { dark: 3, light: 2 }; // the light theme trades 3:1 for a lighter palette (owner decision 2026-10-19)
+const modelPage = models => {
+  const p = openPage([classicRow("2026-10-01", 100, Object.fromEntries(models.map((m, i) => [m, 1 + i / 10])))]);
+  p.clickTab("daily"); // the current tab is what a theme switch or the print redraw re-renders
+  return p;
+};
+const barColours = p => {
+  const c = Object.fromEntries(p.bar().data.datasets.map(d => [d.label, d.backgroundColor]));
+  assert.ok(Object.keys(c).length > 0, "the Daily bars have datasets");
+  return c;
+};
+const TIERS = ["haiku-5-5", "sonnet-5", "sonnet-5-5", "opus-5", "opus-5-5", "fable-5"]; // weakest → strongest
+
+test("model colours: a stronger model is a darker shade, in both themes (Haiku < Sonnet < Opus < Fable, older < newer)", () => {
+  const p = modelPage(TIERS.map(m => "claude-" + m));
+  for (const theme of ["dark", "light"]) {
+    if (p.theme() !== theme) p.clickTheme();
+    const c = barColours(p);
+    for (let i = 1; i < TIERS.length; i++) {
+      assert.ok(lum(c[TIERS[i - 1]]) > lum(c[TIERS[i]]), `${theme}: ${TIERS[i - 1]} (${c[TIERS[i - 1]]}) must be lighter than ${TIERS[i]} (${c[TIERS[i]]})`);
+    }
+  }
+});
+
+test("model colours: the newest Sonnet is never darker than the oldest Opus, however many versions each family has", () => {
+  const p = modelPage(["sonnet-4-5", "sonnet-4-6", "sonnet-5", "sonnet-5-5", "opus-4-5", "opus-4-6", "opus-4-7", "opus-4-8", "opus-5", "opus-5-5"].map(m => "claude-" + m));
+  for (const theme of ["dark", "light"]) {
+    if (p.theme() !== theme) p.clickTheme();
+    const c = barColours(p);
+    assert.ok(lum(c["sonnet-5-5"]) > lum(c["opus-4-5"]), `${theme}: ${c["sonnet-5-5"]} vs ${c["opus-4-5"]}`);
+  }
+});
+
+test("model colours: every shade keeps its minimum contrast (3:1 dark, 2:1 light) against its panel, unknown models included", () => {
+  const p = modelPage([...TIERS.map(m => "claude-" + m), "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-5", "claude-fable-5-1", "gpt-9", "gemini-x", "other"]);
+  for (const theme of ["dark", "light"]) {
+    if (p.theme() !== theme) p.clickTheme();
+    for (const [model, colour] of Object.entries(barColours(p))) assert.ok(contrast(colour, PANEL[theme]) >= MIN_CONTRAST[theme], `${theme}: ${model} ${colour} is ${contrast(colour, PANEL[theme]).toFixed(2)}:1`);
+  }
+});
+
+test("model colours: unknown models are neutral greys, the costliest the darkest; a model with a date suffix shares its colour", () => {
+  const p = modelPage(["claude-opus-4-5", "claude-opus-4-5-20251101", "gpt-9", "gemini-x", "other"]);
+  const c = barColours(p);
+  const opus = p.bar().data.datasets.filter(d => d.label === "opus-4-5").map(d => d.backgroundColor);
+  assert.equal(opus.length, 2, "the date suffix is not shown, so both rows are labelled alike");
+  assert.equal(opus[0], opus[1], "the same version, the same colour");
+  for (const m of ["gpt-9", "gemini-x", "other"]) assert.match(c[m], /^#([0-9a-f]{2})\1\1$/, `${m} ${c[m]} is not a grey`);
+  assert.ok(lum(c["gpt-9"]) > lum(c["gemini-x"]) && lum(c["gemini-x"]) > lum(c["other"]), "costlier = darker among the unknown (rows are weighted 1.0, 1.1, 1.2 …)");
+});
+
+test("model colours: same colour for a model in the bars and the doughnut; the print redraw uses the light shades and afterprint restores them", () => {
+  const p = modelPage(["claude-sonnet-5", "claude-opus-5", "claude-haiku-5-5"]);
+  const dark = barColours(p);
+  const ring = () => Object.fromEntries(p.doughnut().data.labels.map((l, i) => [l, p.doughnut().data.datasets[0].backgroundColor[i]]));
+  assert.deepEqual(ring(), dark);
+  p.firePrint("beforeprint");
+  const printed = barColours(p);
+  assert.notDeepEqual(printed, dark, "paper is white: the light shades");
+  assert.deepEqual(ring(), printed);
+  for (const [m, colour] of Object.entries(printed)) assert.ok(contrast(colour, PANEL.light) >= MIN_CONTRAST.light, `${m} ${colour} on paper`);
+  p.firePrint("afterprint");
+  assert.deepEqual(barColours(p), dark);
+});

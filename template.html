@@ -301,7 +301,17 @@ let VIEW = DATA;
 // a capability is only denied when the payload says `false` (a payload from before agents existed says nothing)
 const can = name => agent.capabilities[name] !== false;
 
-const COLORS = ["#d97757", "#5b9dd9", "#7ec27e", "#c084fc", "#f5b342", "#e87a90", "#4dd0e1", "#a3a3a3"];
+// Model colours: the hue names the family, the lightness names the tier — the weaker the model, the lighter the shade — and inside a
+// family a newer version is darker than an older one. Each theme has its own lightness window (a dark shade vanishes on the dark
+// panel, a light one on white), so every shade keeps 3:1 against the dark panel and 2:1 against white (a lighter light theme was
+// chosen over 3:1 there: the palette stays legible without borders because stacked neighbours differ in hue or lightness), and the bands of two families never overlap: the
+// newest Sonnet is never darker than the oldest Opus. Anchors are [lightest, darkest] per ramp, picked in OKLCH; a model sits at
+// t = its rank among the versions of its family (0 = lightest, 1 = darkest, one version = the middle). `grey` is for models of
+// no known family. Fable and Mythos share a ramp (the tier above Opus).
+const MODEL_RAMPS = {
+  dark:  { haiku: ["#94f6cc", "#79dbb2"], sonnet: ["#97c4fe", "#68aafe"], opus: ["#eb8656", "#d06d3d"], fable: ["#9773d0", "#7f5bb6"], grey: ["#d1d1d1", "#747474"] },
+  light: { haiku: ["#62c49d", "#47aa84"], sonnet: ["#5294e6", "#3a7bcb"], opus: ["#b85725", "#9e3f00"], fable: ["#6b46a0", "#552f86"], grey: ["#ababab", "#585858"] },
+};
 const fmtUsd = n => "$" + (n || 0).toFixed(2);
 // "2026-10-09 01:28:52 GMT+3": the moment of generation in the viewer's own time zone, offset spelled out (GMT+5:30, GMT)
 function fmtGenerated(iso) {
@@ -339,9 +349,10 @@ const KEY_BY_VIEW = { today: "date", daily: "date", weekly: "week", monthly: "mo
 const todayStr = () => new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD local
 let barChart, doughnutChart;
 
-// Stable color per model: assigned once from the union of models across all views,
-// ordered by total lifetime cost desc, so the priciest model keeps slot 0 across tabs.
-const MODEL_COLOR = (() => {
+// Stable tier per model: assigned once from the union of models across all views, so a model keeps its colour across tabs.
+// Family and version come from the name ("claude-opus-4-5-20251101" → opus, 4.5; the date is ignored, so the dated and the
+// undated name share a colour); a model of no known family is ranked by lifetime cost, the costliest darkest.
+const MODEL_TIER = (() => {
   const totals = new Map();
   for (const view of ["daily", "weekly", "monthly"]) {
     for (const r of (VIEW[view] || [])) {
@@ -350,12 +361,32 @@ const MODEL_COLOR = (() => {
       }
     }
   }
-  const ordered = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const map = new Map();
-  ordered.forEach(([name], i) => map.set(name, COLORS[i % COLORS.length]));
-  return map;
+  const versionOf = m => (m.replace(/-\d{8}$/, "").match(/\d+/g) || []).map(Number);
+  const cmpVersion = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? -1) !== (b[i] ?? -1)) return (a[i] ?? -1) - (b[i] ?? -1); return 0; };
+  const spread = (i, n) => (n > 1 ? i / (n - 1) : 0.5);
+  const tier = new Map();
+  const families = new Map(), unknown = [];
+  for (const [name, cost] of totals) {
+    const f = (name.match(/haiku|sonnet|opus|fable|mythos/i) || [])[0]?.toLowerCase();
+    if (!f) { unknown.push([name, cost]); continue; }
+    const ramp = f === "mythos" ? "fable" : f;
+    if (!families.has(ramp)) families.set(ramp, []);
+    families.get(ramp).push([name, versionOf(name)]);
+  }
+  for (const [ramp, list] of families) {
+    const byKey = new Map(list.map(([, v]) => [v.join("."), v]));
+    const versions = [...byKey.keys()].sort((a, b) => cmpVersion(byKey.get(a), byKey.get(b)));
+    for (const [name, v] of list) tier.set(name, { ramp, t: spread(versions.indexOf(v.join(".")), versions.length) });
+  }
+  unknown.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).forEach(([name], i) => tier.set(name, { ramp: "grey", t: spread(i, unknown.length) }));
+  return tier;
 })();
-const colorFor = m => MODEL_COLOR.get(m) || "#a3a3a3";
+const mixHex = (a, b, t) => "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
+function colorFor(m) {
+  const { ramp, t } = MODEL_TIER.get(m) || { ramp: "grey", t: 0.5 };
+  const [lightest, darkest] = MODEL_RAMPS[document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"][ramp];
+  return mixHex(lightest, darkest, t);
+}
 
 function rowsForView(view) {
   if (view === "today") {
