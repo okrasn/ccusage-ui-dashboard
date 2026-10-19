@@ -22,10 +22,10 @@ test("the skill prefix comes from AI_USAGE_PREFIX", () => {
   assert.deepEqual(r.skills, ["zz-usage"]);
 });
 
-test("the old CC_USAGE_PREFIX still works; AI_USAGE_PREFIX wins when both are set; --prefix wins over both", () => {
-  assert.deepEqual(run([], { CC_USAGE_PREFIX: "old" }).skills, ["old-usage"]);
+test("--prefix wins over AI_USAGE_PREFIX; the removed CC_USAGE_PREFIX is ignored", () => {
+  assert.deepEqual(run(["--prefix", "flag"], { AI_USAGE_PREFIX: "new" }).skills, ["flag-usage"]);
+  assert.deepEqual(run([], { CC_USAGE_PREFIX: "old" }).skills, ["ai-usage"]);
   assert.deepEqual(run([], { CC_USAGE_PREFIX: "old", AI_USAGE_PREFIX: "new" }).skills, ["new-usage"]);
-  assert.deepEqual(run(["--prefix", "flag"], { CC_USAGE_PREFIX: "old", AI_USAGE_PREFIX: "new" }).skills, ["flag-usage"]);
 });
 
 test("with no prefix anywhere a non-interactive run falls back to 'ai' (the command is /ai-usage)", () => {
@@ -58,7 +58,8 @@ test("a foreign skill with that name is not overwritten, and the hint names the 
   assert.doesNotMatch(r.stderr + r.stdout, /CC_USAGE_PREFIX/);
 });
 
-test("--help documents AI_USAGE_PREFIX and the old name", () => {
+test("--help documents AI_USAGE_PREFIX and no longer mentions the old name", () => {
   const r = spawnSync(process.execPath, [BIN, "--help"], { encoding: "utf8" });
-  assert.match(r.stdout, /set AI_USAGE_PREFIX; the old name CC_USAGE_PREFIX still works/);
+  assert.match(r.stdout, /set AI_USAGE_PREFIX\)/);
+  assert.doesNotMatch(r.stdout, /CC_USAGE_PREFIX/);
 });

@@ -64,6 +64,12 @@
   [hidden] { display: none !important; }
   .range { display: flex; gap: 4px; }
   .range-wrap { display: flex; align-items: center; gap: 16px; }
+  .period-nav { display: flex; align-items: center; gap: 4px; }
+  .step {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 13px;
+  }
+  .step:disabled { opacity: .4; cursor: not-allowed; }
   .chip {
     background: var(--panel); color: var(--muted); border: 1px solid var(--border);
     padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 12px;
@@ -213,7 +219,11 @@
       <button class="tab" id="tab-sessions" data-view="sessions">Sessions</button>
     </div>
     <div class="range-wrap">
-      <select id="period-select" class="year-select" title="Choose the period" aria-label="Period" hidden></select>
+      <div class="period-nav" id="period-nav" hidden>
+        <button class="step" id="period-prev" title="Previous period" aria-label="Previous period">&lsaquo;</button>
+        <select id="period-select" class="year-select" title="Choose the period" aria-label="Period"></select>
+        <button class="step" id="period-next" title="Next period" aria-label="Next period">&rsaquo;</button>
+      </div>
       <div class="range" id="range-group" hidden>
         <button class="chip" data-range="1d">1d</button>
         <button class="chip" data-range="7d">7d</button>
@@ -768,7 +778,10 @@ const RANGE_DAYS = { "1d": 1, "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 0 }
 const RANGE_TEXT = { "1d": "today", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days", "1y": "last 12 months", all: "all time" };
 const TREE_OPEN_SHARE = 0.2;
 const BARS_BEFORE_MORE = 12;
+// the chip survives a reload (like the theme); a stored value that is not a chip is ignored
+const RANGE_KEY = "ai-usage-cost-range";
 let projectRange = "all";
+try { const saved = localStorage.getItem(RANGE_KEY); if (Object.hasOwn(RANGE_DAYS, saved)) projectRange = saved; } catch { /* storage unavailable */ }
 const treeToggles = new Map(); // row id → expanded?, what the user clicked (cleared when the period changes)
 
 function rangeStart(key) {
@@ -888,22 +901,32 @@ function calChosen(view) {
 // rebuilds the drop-down for the tab on screen; a choice the new list does not hold (other chip, other tab or tool) goes back to the first entry
 function fillPeriods(view) {
   const sel = document.getElementById("period-select");
+  const nav = document.getElementById("period-nav");
   if (CAL_LAST[view]) {
     const list = calEntries(view);
     if (!list.some(e => e.key === calChoice[view])) calChoice[view] = list[0].key;
-    sel.hidden = false;
+    nav.hidden = false;
     sel.innerHTML = list.map(o => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join("");
     sel.value = calChoice[view];
+    syncPeriodSteps();
     return;
   }
   const on = (view === "projects" || view === "sessions") && projectRange !== "all";
-  sel.hidden = !on;
+  nav.hidden = !on;
   if (!on) return;
   const days = view === "projects" ? (VIEW.projects ?? []).map(p => p.date) : (VIEW.sessions ?? []).map(s => dateOfMs(s.t1));
   periodList = periodEntries(projectRange, [...new Set(days)]);
   if (!periodList.some(o => o.key === projectPeriod)) projectPeriod = "last";
   sel.innerHTML = periodList.map(o => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join("");
   sel.value = projectPeriod;
+  syncPeriodSteps();
+}
+
+// the drop-down lists the newest first, so "previous" (older) is the next option down and "next" (newer) the one above
+function syncPeriodSteps() {
+  const sel = document.getElementById("period-select");
+  document.getElementById("period-prev").disabled = sel.selectedIndex >= sel.options.length - 1;
+  document.getElementById("period-next").disabled = sel.selectedIndex <= 0;
 }
 
 // the window of the Projects / Sessions tab: {start, end, text}, both ends inclusive
@@ -1205,18 +1228,26 @@ document.querySelectorAll(".tab").forEach(btn => {
 document.querySelectorAll(".chip").forEach(btn => {
   btn.addEventListener("click", () => {
     projectRange = btn.dataset.range;
+    try { localStorage.setItem(RANGE_KEY, projectRange); } catch { /* storage unavailable (e.g. privacy mode) */ }
     projectPeriod = "last"; // a new size starts from the rolling window
     treeToggles.clear();
     render(currentView()); // the same period chips serve the Projects and the Sessions tab
   });
 });
 const periodSelect = document.getElementById("period-select");
-periodSelect.addEventListener("change", () => {
+function choosePeriod() {
   const view = currentView();
   if (CAL_LAST[view]) calChoice[view] = periodSelect.value;
   else { projectPeriod = periodSelect.value; treeToggles.clear(); }
   render(view);
-});
+}
+periodSelect.addEventListener("change", choosePeriod);
+for (const [id, step] of [["period-prev", 1], ["period-next", -1]]) {
+  document.getElementById(id).addEventListener("click", () => {
+    periodSelect.selectedIndex += step;
+    choosePeriod();
+  });
+}
 
 
 // What the agent on screen can show. The Projects tab needs per-project data, the Sessions tab per-session data, the cache

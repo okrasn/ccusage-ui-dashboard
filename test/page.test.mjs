@@ -35,6 +35,10 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     el.remove = () => { if (el === styleEl) styleEl = null; };
     let inner = "";
     Object.defineProperty(el, "innerHTML", { get: () => inner, set: v => { inner = v; if (v === "") el.children = []; } });
+    // a <select>: the option values come from the markup the page wrote
+    const optionValues = () => [...inner.matchAll(/<option value="([^"]*)"/g)].map(m => m[1]);
+    Object.defineProperty(el, "options", { get: optionValues });
+    Object.defineProperty(el, "selectedIndex", { get: () => optionValues().indexOf(el.value), set: i => { el.value = optionValues()[i]; } });
     return el;
   };
   let styleEl = null; // the <style id="print-dynamic-styles"> the page adds while printing: absent until it is appended, like in a browser
@@ -97,7 +101,10 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     // the period drop-down of the Projects / Sessions tabs: [value, label] pairs, the selected value, visibility
     periodOptions: () => [...byId("period-select").innerHTML.matchAll(/<option value="([^"]*)">([^<]*)<\/option>/g)].map(m => [m[1], m[2]]),
     periodValue: () => byId("period-select").value,
-    periodHidden: () => byId("period-select").hidden,
+    periodHidden: () => byId("period-nav").hidden,
+    // the ‹ › buttons beside the drop-down: "prev" = the older period, "next" = the newer one
+    stepPeriod: dir => byId("period-" + dir).handlers.click(),
+    stepDisabled: dir => byId("period-" + dir).disabled,
     pickPeriod: v => { const sel = byId("period-select"); sel.value = v; sel.handlers.change(); },
     // plain copies: objects created inside the vm context have another Array prototype, which strict deepEqual rejects
     header: () => byId("th-first").textContent,
@@ -1844,4 +1851,66 @@ test("Window drop-down, Daily: a day after today is not part of a window that en
   const p = openPage([D("2026-10-08", 1), D("2026-10-09", 2)], { keepDefaults: true });
   p.clickTab("daily");
   assert.deepEqual(p.dates(), ["2026-10-08"]);
+});
+
+// ---- the period chip survives a reload -----------------------------------------------------------------------------------------
+test("Period chip: the choice is saved in localStorage and restored on the next visit", () => {
+  const stored = {};
+  const p = openPage([D(TODAY, 1)], { projects: PROJECT_ROWS, sessions: SESSIONS(), storage: stored });
+  p.clickTab("projects");
+  assert.equal(p.activeChip(), "all", "nothing saved yet: All");
+  assert.equal("ai-usage-cost-range" in stored, false, "and nothing is written just by looking");
+  p.clickRange("30d");
+  assert.equal(stored["ai-usage-cost-range"], "30d");
+  p.clickRange("all");
+  assert.equal(stored["ai-usage-cost-range"], "all");
+  p.clickRange("7d");
+
+  const again = openPage([D(TODAY, 1)], { projects: PROJECT_ROWS, sessions: SESSIONS(), storage: stored });
+  again.clickTab("projects");
+  assert.equal(again.activeChip(), "7d");
+  assert.equal(again.barTitle(), "Cost per project, last 7 days (by model)");
+  assert.equal(again.periodHidden(), false, "the drop-down belongs to the restored chip");
+  again.clickTab("sessions");
+  assert.equal(again.activeChip(), "7d", "the same chip serves Sessions");
+});
+
+test("Period chip: a saved value that is not a chip is ignored (All), also names that exist on every object", () => {
+  for (const bad of ["", "2d", "bogus", "toString", "__proto__", "constructor"]) {
+    const p = openPage([D(TODAY, 1)], { projects: PROJECT_ROWS, storage: { "ai-usage-cost-range": bad } });
+    p.clickTab("projects");
+    assert.equal(p.activeChip(), "all", JSON.stringify(bad));
+    assert.equal(p.barTitle(), "Cost per project, all time (by model)");
+  }
+});
+
+test("Period steps: ‹ › move through the drop-down (prev = older, next = newer) and stop at both ends", () => {
+  const p = bothPage();
+  p.clickRange("1d");
+  assert.equal(p.periodValue(), "last");
+  assert.equal(p.stepDisabled("next"), true, "already on the newest entry");
+  assert.equal(p.stepDisabled("prev"), false);
+  p.stepPeriod("prev");
+  assert.equal(p.periodValue(), "d:2026-10-07");
+  assert.equal(p.stepDisabled("next"), false);
+  p.stepPeriod("prev");
+  assert.equal(p.periodValue(), "d:2026-10-05");
+  p.stepPeriod("next");
+  assert.equal(p.periodValue(), "d:2026-10-07");
+  for (let i = 0; i < 10; i++) if (!p.stepDisabled("prev")) p.stepPeriod("prev");
+  assert.equal(p.periodValue(), "d:2026-08-15", "the oldest entry");
+  assert.equal(p.stepDisabled("prev"), true);
+  assert.equal(p.activeChip(), "1d", "stepping does not touch the chip");
+});
+
+test("Period steps: the table follows the step, and Daily steps through its own list", () => {
+  const p = bothPage(PROJECT_ROWS, { keepDefaults: true });
+  p.clickRange("1d");
+  p.stepPeriod("prev");
+  assert.equal(p.barTitle(), "Cost per project, yesterday (by model)");
+  p.clickTab("daily");
+  assert.equal(p.periodValue(), "r:7d");
+  assert.equal(p.stepDisabled("next"), true);
+  p.stepPeriod("prev");
+  assert.equal(p.periodValue(), "r:30d");
 });

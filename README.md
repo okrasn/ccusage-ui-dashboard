@@ -147,7 +147,7 @@ The installer itself takes `--dashboard` (only the dashboard files), `--skill` (
 `copy-skill` reads the prefix from `--prefix` or the `AI_USAGE_PREFIX` env var; without
 either it prompts interactively (defaulting to a skill (or a pre-1.3 command) previously installed by this package,
 or `ai` on a fresh machine; non-interactive runs use that default). The variable is named
-`AI_USAGE_PREFIX` deliberately — `PREFIX` collides with npm's own `--prefix` config. (`CC_USAGE_PREFIX`, its name before 1.3.0, still works; `AI_USAGE_PREFIX` wins when both are set.)
+`AI_USAGE_PREFIX` deliberately — `PREFIX` collides with npm's own `--prefix` config. (`CC_USAGE_PREFIX`, its name before 1.3.0, was removed in 2.0.0.)
 
 It never overwrites a `<prefix>-usage` skill that this package did not install — pick another
 prefix, or pass `--force`. A slash command that **this package** installed before 1.3

@@ -14,7 +14,7 @@ const HELP = `Usage: install.mjs [--dashboard | --skill] [--prefix <name>] [--fo
   --dashboard   install only the dashboard files into <claude dir>/dashboard
   --skill       install only the skill into <claude dir>/skills/<prefix>-usage (--command is a deprecated alias;
                 a slash command installed by <= 1.2.x is removed and replaced by the skill)
-  --prefix      skill prefix: /<prefix>-usage (or set AI_USAGE_PREFIX; the old name CC_USAGE_PREFIX still works)
+  --prefix      skill prefix: /<prefix>-usage (or set AI_USAGE_PREFIX)
   --force       reinstall even if the installed version is current, or overwrite a foreign skill file
 
 <claude dir> is $CLAUDE_CONFIG_DIR or ~/.claude.
@@ -36,7 +36,7 @@ function parseArgs(argv) {
 }
 
 async function resolvePrefix(opts) {
-  let prefix = opts.prefix ?? process.env.AI_USAGE_PREFIX ?? process.env.CC_USAGE_PREFIX; // CC_ = the name before 1.3.0
+  let prefix = opts.prefix ?? process.env.AI_USAGE_PREFIX;
   if (!prefix) {
     const existing = installedPrefixes({ skillsDir: skillsDir(), commandsDir: commandsDir() })[0];
     const fallback = existing ?? DEFAULT_PREFIX; // an already installed prefix wins, so an upgrade keeps the command the user types
