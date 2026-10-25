@@ -1,6 +1,6 @@
 {
   "name": "ai-usage-cost",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "private": false,
   "description": "Claude Code usage & cost dashboard: one offline HTML file, spend by day, project and session, $/hour, history beyond 30 days",
   "license": "MIT",

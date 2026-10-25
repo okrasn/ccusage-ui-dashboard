@@ -19,7 +19,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 ## Features
 
 **Views**
-- **Today · Daily · Weekly · Monthly** with one period drop-down (right of the tabs, hidden on Today): Daily opens on the last 7 days (also 30 / 90 days, 6 months), Weekly on the last month, Monthly on the last quarter, then every year of your data (this year up to today, earlier years whole) and the week start following your locale (or `config.json`). Today breaks the day down **by project**: one table row and one stacked bar per project (the folder each message was written from), plus a **Total** bar to compare with the average line.
+- **Today · Daily · Weekly · Monthly** with one period drop-down (right of the tabs, hidden on Today): Daily opens on the last 7 days (also 30 / 90 days, 6 months), Weekly on the last month, Monthly on the last quarter, then every year of your data (this year up to today, earlier years whole) and the week start following your locale (or `config.json`). Today breaks the day down **by session** (table first) and **by project** (the folder tree of the Projects tab, below it), with a chart you can switch between projects and sessions — the project view has a **Total** bar to compare with the average line — and a **cost-by-hour** chart.
 - **Projects** — everything spent per project for 1 day / 7 days / 30 days / 90 days / 1 year / all time, as an expandable **folder tree**: a row adds up everything below it, chains of folders are folded (`~/ok/code_p/app`), a folder with usage of its own lists it first as ".. (this folder)", and branches holding at least 20% of the spend start open; click a row to open or close it.
 - **Sessions** — one row per Claude Code session, the unit of work (its title, cost, tokens, active time, `$/h`, last activity), with the git branch and the number of linked pull requests as a grey line under the title (details on hover). Shows how much of the cost **subagents** caused and how much of the output was **thinking**. Needs the built-in reader; titles are optional (`sessionTitles`).
 - **Total row** at the top of every table; **Min / Avg / Max** cards with the date (or the project / session) of the cheapest and most expensive row; a **stacked bar chart by model** with a dashed red **average line** and stable model colours; a **doughnut** of cost by model; token columns shown compactly (`10.2k`, `4.3M`, `1.4B`, exact value on hover).
@@ -41,9 +41,9 @@ No server, no telemetry, no external API calls except one daily download of the 
 
 ## What it looks like
 
-**Today, by project** — one stacked bar per project plus a **Total** bar to read against the average line; the figures block above has min / avg / max, the prompt cache and, on the Sessions tab, subagents and thinking.
+**Today** — sessions and projects as two tables, one stacked bar per project (plus a **Total** bar to read against the average line) or per session, and the cost by hour; the figures block above has today's cost against the average day, the time worked, the prompt cache and the sessions' subagents and thinking.
 
-![Today by project](./docs/today.jpg)
+![Today](./docs/today.jpg)
 
 **Daily** (Weekly and Monthly are the same view by week and month) — cost per day by model, the model split, and a table with tokens, **time** and **rate ($/h)**.
 
@@ -392,19 +392,16 @@ unless you restrict it (`chmod 600`); `--doctor` warns about that.
 Run `node ~/.claude/dashboard/build.mjs --doctor`. It lists where the logs were found, how long Claude Code keeps
 them, whether the ledger is healthy and how old the prices are — and changes nothing.
 
-## What's new in 1.3.0
+## What's new in 2.0.0
 
-The full history is in [`CHANGELOG.md`](./CHANGELOG.md). Highlights of 1.3.0:
+The full history is in [`CHANGELOG.md`](./CHANGELOG.md). Highlights of 2.0.0:
 
-- **Renamed** to `ai-usage-cost` (was `ccusage-ui-dashboard`).
-- **Built-in log reader** — no `ccusage`, `npx` or network needed; daily-refreshed prices with an offline fallback.
-- **Long-term history** — `history.json` keeps usage and its cost beyond Claude Code's 30-day transcript cleanup.
-- **Sessions tab** — cost per session, git branch or pull request; subagent and thinking share.
-- **Projects tab**, **Today by project**, **Time** and **Rate ($/h)** columns, **prompt-cache** panel, average line, **privacy mode**.
-- **Print** the active tab (A4 landscape, light page whatever the theme).
-- **`--doctor`** health check; 1-hour cache writes priced correctly; groundwork for reading other AI tools.
-- Default command is now **`/ai-usage`**; `history.json` and the generated page are owner-only files.
-- `/<prefix>-usage` is now a **skill** instead of a slash command.
+- **Today** shows the day as **sessions** (table first), **projects** (the folder tree of the Projects tab) and **hours**: a chart you can switch between sessions and projects, a **cost-by-hour** chart with a *now* line, and figures for today's cost against the average day and the time worked.
+- **One period drop-down** (with ‹ › buttons) on Daily, Weekly, Monthly, Projects and Sessions picks the window to look at; Daily, Weekly and Monthly now open on a recent window instead of the whole year.
+- **Model colours encode the tier**: the hue is the family (Haiku green, Sonnet blue, Opus orange, Fable violet), the lightness the tier — weaker models are lighter, newer versions darker.
+- **Breaking:** the environment variable `CC_USAGE_PREFIX` is no longer read — use `AI_USAGE_PREFIX` or `--prefix`.
+
+Earlier highlights (1.3.0): renamed to `ai-usage-cost`; built-in log reader (no `ccusage` needed); long-term `history.json`; Sessions and Projects tabs; Time and Rate ($/h); prompt-cache panel; privacy mode; printing; `--doctor`; `/ai-usage` as a skill.
 
 ## Licence
 

@@ -1,6 +1,6 @@
 {
   "source": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-  "fetchedAt": "2026-10-08",
+  "fetchedAt": "2026-10-25",
   "unit": "USD per million tokens",
   "models": {
     "claude-fable-5": {
@@ -127,16 +127,14 @@
       "output": 15,
       "cacheWrite": 3.75,
       "cacheRead": 0.3,
-      "cacheWrite1h": 6,
-      "tiered": true
+      "cacheWrite1h": 6
     },
     "claude-sonnet-4-5-20250929": {
       "input": 3,
       "output": 15,
       "cacheWrite": 3.75,
       "cacheRead": 0.3,
-      "cacheWrite1h": 6,
-      "tiered": true
+      "cacheWrite1h": 6
     },
     "claude-sonnet-4-6": {
       "input": 3,
