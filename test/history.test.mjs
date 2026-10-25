@@ -118,7 +118,7 @@ test("local-day cells are derived from the buckets at read time", () => {
 test("changing the time zone does not double-count anything (the reason for UTC buckets)", () => {
   const instants = [new Date("2026-10-08T20:30:00Z"), new Date("2026-10-08T21:45:00Z"), new Date("2026-10-08T23:10:00Z"), new Date("2026-10-09T01:20:00Z")];
   const logs = instants.map(d => b(quarter(d), "m", 10, 10, 10, 10)); // the same entries, seen from both zones
-  const old = process.env.TZ;
+  const old = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone; // restored by name: `delete process.env.TZ` does not undo the change on Windows
   try {
     process.env.TZ = "Europe/Kyiv";
     const ledger = mergeBuckets([], logs).buckets;              // recorded while living in Kyiv
@@ -130,7 +130,7 @@ test("changing the time zone does not double-count anything (the reason for UTC 
     assert.equal(totalLA, 40, "4 entries × 10 tokens, counted once");
     assert.notDeepEqual(bucketsToCells(merged.buckets).map(c => c.date).sort(), daysKyiv, "but the days are bucketed by the CURRENT zone");
   } finally {
-    if (old === undefined) delete process.env.TZ; else process.env.TZ = old;
+    process.env.TZ = old;
   }
 });
 

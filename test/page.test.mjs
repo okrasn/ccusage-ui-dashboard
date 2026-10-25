@@ -980,7 +980,7 @@ test("Today by project: the Total bar is the first one and equals the sum of the
 
 // ---- the generation time in the sub-line ------------------------------------------------------------------------
 test("Generated at: local date and time with the zone offset, not a UTC ISO string", () => {
-  const was = process.env.TZ;
+  const was = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone; // a named zone: on Windows `delete process.env.TZ` does not bring the old one back, and the tests after this one would run in Kyiv
   const stamp = tz => { process.env.TZ = tz; return openPage([D(TODAY, 1)], { generatedAt: "2026-10-08T22:28:52.087Z" }).subText().split(" · ")[0]; };
   try {
     assert.equal(stamp("Europe/Kyiv"), "Generated at 2026-10-09 01:28:52 GMT+3", "the day rolls over with the offset");
@@ -991,7 +991,7 @@ test("Generated at: local date and time with the zone offset, not a UTC ISO stri
     process.env.TZ = "Europe/Kyiv";
     assert.match(openPage([D(TODAY, 1)], { generatedAt: "garbage" }).subText(), /^Generated at garbage/, "an unreadable stamp is shown as is");
   } finally {
-    if (was === undefined) delete process.env.TZ; else process.env.TZ = was;
+    process.env.TZ = was;
   }
 });
 
