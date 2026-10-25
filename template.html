@@ -76,6 +76,21 @@
   }
   .chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .cell-note { display: block; color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 2px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; min-height: 28px; }
+  .card-head h3 { margin: 0; }
+  .seg { display: flex; gap: 4px; }
+  .seg-btn { background: var(--panel); color: var(--muted); border: 1px solid var(--border); padding: 4px 10px; border-radius: 8px; cursor: pointer; font-size: 12px; }
+  .seg-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .hourly-box { position: relative; height: 160px; }
+  /* Today: the hour chart and the two charts under it share one panel, with a line between them and smaller canvases */
+  .charts.merged { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .charts.merged .card { background: none; border: 0; border-radius: 0; padding: 0; }
+  .charts.merged .grid { margin-bottom: 0; }
+  .charts.merged #hourly-card:not([hidden]) { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .charts.merged .grid canvas { max-height: 230px; }
+  .table-card + .table-card { margin-top: 16px; }
+  .table-card h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: .04em; }
+  .table-card .cell-note { margin: 8px 2px 0; }
   tbody tr.has-kids { cursor: pointer; }
   .twisty { display: inline-block; width: 14px; margin-right: 4px; color: var(--muted); }
   td.empty { color: var(--muted); text-align: center; padding: 18px 10px; }
@@ -253,18 +268,32 @@
   </div>
   </div>
 
-  <div class="grid">
-    <div class="card">
-      <h3 id="bar-title">Cost per period (by model)</h3>
-      <canvas id="bar"></canvas>
+  <!-- Today merges the hour chart and the two charts below it into ONE panel (class "merged"); the other tabs show just the grid -->
+  <div class="charts" id="charts">
+    <div class="card" id="hourly-card" hidden>
+      <h3 id="hourly-title">Cost by hour today (by model)</h3>
+      <div class="hourly-box"><canvas id="hourly"></canvas></div>
     </div>
-    <div class="card">
-      <h3>Cost share by model</h3>
-      <canvas id="doughnut"></canvas>
+    <div class="grid">
+      <div class="card">
+        <div class="card-head">
+          <h3 id="bar-title">Cost per period (by model)</h3>
+          <div class="seg" id="chart-mode" hidden>
+            <button class="seg-btn" id="seg-sessions" title="One bar per session">Sessions</button>
+            <button class="seg-btn" id="seg-projects" title="One bar per project">Projects</button>
+          </div>
+        </div>
+        <canvas id="bar"></canvas>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Cost share by model</h3></div>
+        <canvas id="doughnut"></canvas>
+      </div>
     </div>
   </div>
 
   <div class="card table-card">
+    <h3 id="tbl-title" hidden></h3>
     <table id="tbl">
       <thead>
         <tr>
@@ -281,6 +310,28 @@
         </tr>
       </thead>
       <tbody></tbody>
+    </table>
+    <span class="cell-note" id="tbl-note" hidden></span>
+  </div>
+
+  <!-- Today only: the second of its two tables (sessions first, projects below) -->
+  <div class="card table-card" id="card2" hidden>
+    <h3>Projects today</h3>
+    <table id="tbl2">
+      <thead>
+        <tr>
+          <th>Project</th>
+          <th class="num">Cost ($)</th>
+          <th class="num">Input</th>
+          <th class="num">Output</th>
+          <th class="num">Cache write</th>
+          <th class="num">Cache read</th>
+          <th class="num" id="th2-time" hidden>Time</th>
+          <th class="num" id="th2-rate" hidden title="Cost per hour of active work (Cost ÷ Time)">Rate</th>
+          <th>Models</th>
+        </tr>
+      </thead>
+      <tbody id="tbl2-body"></tbody>
     </table>
   </div>
 
@@ -555,6 +606,30 @@ const avgLinePlugin = {
   },
 };
 
+// A thin vertical line at the current moment of the hour chart (`at` = hours since midnight, e.g. 14.5): the hours to its right
+// have not happened yet, which an empty bar alone cannot tell from an hour without work.
+const nowLinePlugin = {
+  id: "nowLine",
+  afterDatasetsDraw(chart, _args, opts) {
+    if (!opts || opts.at == null) return;
+    const { ctx, chartArea } = chart;
+    const x = chartArea.left + (chartArea.right - chartArea.left) * opts.at / 24;
+    ctx.save();
+    ctx.strokeStyle = opts.color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, chartArea.top);
+    ctx.lineTo(x, chartArea.bottom);
+    ctx.stroke();
+    ctx.fillStyle = opts.color;
+    ctx.font = "500 9px system-ui, sans-serif";
+    ctx.textAlign = x > chartArea.right - 28 ? "right" : "left"; // the label stays inside the chart near midnight
+    ctx.textBaseline = "top";
+    ctx.fillText("now", x + (ctx.textAlign === "left" ? 3 : -3), chartArea.top + 2);
+    ctx.restore();
+  },
+};
+
 // The two charts: a stacked bar (labels × models) and the doughnut (cost by model). `avg` (optional) draws the average line.
 function drawCharts({ labels, datasets, byModel, tooltipTitle, avg = null }) {
   const cc = chartColors();
@@ -729,8 +804,15 @@ function syncControls(view) {
   fillPeriods(view);
   document.getElementById("session-strip").hidden = view !== "sessions";
   document.getElementById("th-last").hidden = !periodView;
+  document.getElementById("th-last").textContent = "Last activity";
   document.getElementById("th-time").hidden = !HAS_TIME;
   document.getElementById("th-rate").hidden = !HAS_TIME;
+  document.getElementById("th2-time").hidden = !HAS_TIME;
+  document.getElementById("th2-rate").hidden = !HAS_TIME;
+  // the Today tab's own parts (renderToday shows what it needs)
+  for (const id of ["chart-mode", "hourly-card", "card2", "tbl-title", "tbl-note"]) document.getElementById(id).hidden = true;
+  document.getElementById("charts").classList.remove("merged");
+  if (hourlyChart) { hourlyChart.destroy(); hourlyChart = null; }
 }
 
 function render(view) {
@@ -738,11 +820,10 @@ function render(view) {
   renderPrintContext(view);
   if (view === "projects") return renderProjects();
   if (view === "sessions") return renderSessions();
-  const byProject = view === "today" && Array.isArray(VIEW.projects);
-  const rows = byProject ? todayRows() : rowsForView(view);
+  if (view === "today" && (Array.isArray(VIEW.projects) || HAS_SESSIONS)) return renderToday();
+  const rows = rowsForView(view);
   const keyField = KEY_BY_VIEW[view];
-  const labelOf = byProject ? (r => maskName(r.label)) : (r => r[keyField]);
-  document.getElementById("th-first").textContent = byProject ? "Project" : "Period";
+  document.getElementById("th-first").textContent = "Period";
 
   const totalCost = rows.reduce((s, r) => s + (r.totalCost || 0), 0);
 
@@ -750,22 +831,14 @@ function render(view) {
   renderCache(rows);
 
   const periodLabel = { today: "today", daily: "day", weekly: "week", monthly: "month" }[view] || view;
-  document.getElementById("bar-title").textContent = byProject ? "Cost per project today (by model)" : `Cost per ${periodLabel} (by model)`;
+  document.getElementById("bar-title").textContent = `Cost per ${periodLabel} (by model)`;
 
-  // Today by project: the first bar is the Total of all projects, the one to compare with the average line
-  const totalBar = byProject && rows.length ? [{ modelBreakdowns: aggregateByModel(rows).map(([modelName, cost]) => ({ modelName, cost })) }] : [];
-  const bars = [...totalBar, ...rows];
   drawCharts({
-    labels: [...totalBar.map(() => "Total"), ...rows.map(labelOf)],
-    datasets: modelDatasets(bars),
+    labels: rows.map(r => r[keyField]),
+    datasets: modelDatasets(rows),
     byModel: aggregateByModel(rows),
-    tooltipTitle: items => {
-      if (!items.length) return "";
-      if (!byProject) return items[0].label;
-      const i = items[0].dataIndex - totalBar.length;
-      return i < 0 ? "Total (all projects)" : maskName(rows[i].path || "(unattributed)");
-    },
-    avg, // always the value of the Avg card (on Today by project too: the daily average the Total bar is compared with)
+    tooltipTitle: items => (items.length ? items[0].label : ""),
+    avg,
   });
 
   const tbody = document.querySelector("#tbl tbody");
@@ -777,29 +850,167 @@ function render(view) {
     const models = [...new Set([...byCost, ...rows.flatMap(r => r.modelsUsed || [])])];
     const tr = document.createElement("tr");
     tr.className = "total";
-    const totalTime = !HAS_TIME ? undefined : byProject ? (() => { const t = todayStr(); return rangeTime(t, t); })() : sumPeriodTimes(rows);
-    tr.innerHTML = totalRowHtml("Total", { totalCost, inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheCreationTokens: sum("cacheCreationTokens"), cacheReadTokens: sum("cacheReadTokens") }, models, undefined, totalTime);
+    tr.innerHTML = totalRowHtml("Total", { totalCost, inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), cacheCreationTokens: sum("cacheCreationTokens"), cacheReadTokens: sum("cacheReadTokens") }, models, undefined, !HAS_TIME ? undefined : sumPeriodTimes(rows));
     tbody.appendChild(tr);
   }
-  if (byProject && !rows.length) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="empty" colspan="${columnCount(view)}">No usage recorded today yet.</td>`;
-    tbody.appendChild(tr);
-  }
-  (byProject ? rows : [...rows].reverse()).forEach(r => {
+  [...rows].reverse().forEach(r => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td${byProject ? ` title="${esc(r.path ? maskName(r.path) : "unattributed")}"` : ""}>${esc(labelOf(r))}</td>
+      <td>${esc(r[keyField])}</td>
       <td class="num">${fmtUsd(r.totalCost)}</td>
       ${tokenCell(r.inputTokens)}
       ${tokenCell(r.outputTokens)}
       ${tokenCell(r.cacheCreationTokens)}
-      ${tokenCell(r.cacheReadTokens)}${timeCells(byProject ? { seconds: r.activeSeconds, cost: r.timeCost, partial: false } : periodTime(r))}
+      ${tokenCell(r.cacheReadTokens)}${timeCells(periodTime(r))}
       <td>${(r.modelsUsed || []).map(m => esc(shortModel(m))).join(", ")}</td>
     `;
     tbody.appendChild(tr);
   });
 }
+
+// ---- Today tab ----------------------------------------------------------------------------------------------
+// The day at a glance: figures, one chart you can switch between projects and sessions, the day hour by hour, and two tables —
+// sessions first, projects below (each only when the data has it; a single one takes the first table's place). A session counts
+// with its whole cost in the day of its last message, so the sessions can add up to more than the projects (see renderSessionTable).
+let todayChart = "sessions"; // what the bars of the chart stand for: "projects" | "sessions"
+let hourlyChart = null;
+const signedPct = r => (r < 0 ? "−" : "+") + Math.round(Math.abs(r) * 100) + "%";
+
+// today's cost per local hour [{ modelBreakdowns }] ×24, or null when the data holds no usage of today
+function hourRows() {
+  const today = todayStr();
+  const hours = Array.from({ length: 24 }, () => new Map());
+  let any = false;
+  for (const [ms, model, cost] of VIEW.hours || []) {
+    const d = new Date(ms);
+    if (d.toLocaleDateString("sv-SE") !== today) continue;
+    any = true;
+    hours[d.getHours()].set(model, (hours[d.getHours()].get(model) || 0) + cost);
+  }
+  return any ? hours.map(m => ({ modelBreakdowns: [...m].map(([modelName, cost]) => ({ modelName, cost })) })) : null;
+}
+function drawHourly(rows) {
+  const cc = chartColors();
+  const label = h => String(h).padStart(2, "0");
+  hourlyChart = new Chart(document.getElementById("hourly"), {
+    type: "bar",
+    data: { labels: rows.map((_, h) => label(h)), datasets: modelDatasets(rows) },
+    plugins: [nowLinePlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      ...(printing ? { animation: false } : {}),
+      plugins: {
+        nowLine: { at: new Date().getHours() + new Date().getMinutes() / 60, color: cc.legend },
+        legend: { display: false },
+        tooltip: { callbacks: {
+          title: items => (items.length ? `${label(items[0].dataIndex)}:00–${label(items[0].dataIndex)}:59` : ""),
+          label: c => `${c.dataset.label}: ${fmtUsd(c.parsed.y)}`,
+        } },
+      },
+      scales: {
+        x: { stacked: true, ticks: { color: cc.ticks }, grid: { color: cc.grid } },
+        y: { stacked: true, ticks: { color: cc.ticks, callback: v => "$" + v }, grid: { color: cc.grid } },
+      },
+    },
+  });
+}
+
+function renderToday() {
+  const today = todayStr();
+  const withProjects = Array.isArray(VIEW.projects);
+  const withSessions = HAS_SESSIONS;
+  const set = (id, label, value) => {
+    document.getElementById("kpi-" + id + "-label").textContent = label;
+    document.getElementById("kpi-" + id).textContent = value;
+  };
+
+  const dailyRows = rowsForView("today");
+  const flat = withProjects ? todayRows() : [];
+  const sessions = withSessions ? VIEW.sessions.filter(s => dateOfMs(s.t1) === today) : [];
+  // two sessions can share a title: the start time (with the day when it was an earlier one) tells them apart in the row and the tooltip
+  const startOf = g => `${dateOfMs(g.startMs) < today ? dateOfMs(g.startMs).slice(5) + " " : ""}${hhmm(g.startMs)}`;
+  const groups = sessionGroups(sessions).map(g => ({ ...g, note: [`from ${startOf(g)}`, g.note].filter(Boolean).join(" · "), title: `${startOf(g)}–${hhmm(g.lastMs)} · ${g.title}` })).sort((a, b) => b.lastMs - a.lastMs || b.totalCost - a.totalCost || a.label.localeCompare(b.label));
+  const stats = sessions.map(sessionStats);
+  const costRows = withProjects ? flat : dailyRows;
+  const totalCost = costRows.reduce((s, r) => s + (r.totalCost || 0), 0);
+
+  // figures: today's cost, how it compares with the usual day (the last 30 days with usage), and the time worked
+  const recent = statRows("today", dailyRows);
+  const avg = recent.length ? recent.reduce((s, r) => s + (r.totalCost || 0), 0) / recent.length : null;
+  set("min", `Today · ${today}`, fmtUsd(totalCost));
+  set("avg", avg == null ? "Vs avg / day" : `Vs avg / day · ${fmtUsd(avg)} · ${recent.length} of 30 days`, avg > 0 && recent.length > 1 ? signedPct(totalCost / avg - 1) : "—");
+  if (HAS_TIME) {
+    const t = rangeTime(today, today);
+    const rate = rateText(t);
+    set("max", rate === "—" ? "Active time" : `Active time · ${rate}`, timeText(t));
+  } else {
+    const hi = recent.length ? recent.reduce((a, r) => ((r.totalCost || 0) > (a.totalCost || 0) ? r : a)) : null;
+    set("max", hi ? `Max cost / day · ${hi.date}` : "Max cost / day", hi ? fmtUsd(hi.totalCost) : "—");
+  }
+  renderCache(costRows);
+  document.getElementById("session-strip").hidden = !withSessions;
+  if (withSessions) renderSessionStrip(stats);
+
+  // the chart: the Total bar of the projects against the daily average, or the biggest sessions of the day
+  const mode = withProjects && withSessions ? todayChart : withProjects ? "projects" : "sessions";
+  document.getElementById("chart-mode").hidden = !(withProjects && withSessions);
+  document.getElementById("seg-projects").classList.toggle("active", mode === "projects");
+  document.getElementById("seg-sessions").classList.toggle("active", mode === "sessions");
+  const byModel = aggregateByModel(costRows);
+  if (mode === "projects") {
+    document.getElementById("bar-title").textContent = "Cost per project today (by model)";
+    // the first bar is the Total of all projects, the one to compare with the average line
+    const totalBar = flat.length ? [{ modelBreakdowns: byModel.map(([modelName, cost]) => ({ modelName, cost })) }] : [];
+    drawCharts({
+      labels: [...totalBar.map(() => "Total"), ...flat.map(r => maskName(r.label))],
+      datasets: modelDatasets([...totalBar, ...flat]),
+      byModel,
+      tooltipTitle: items => {
+        if (!items.length) return "";
+        const i = items[0].dataIndex - totalBar.length;
+        return i < 0 ? "Total (all projects)" : maskName(flat[i].path || "(unattributed)");
+      },
+      avg, // the daily average the Total bar is compared with
+    });
+  } else {
+    const byCost = [...groups].sort((a, b) => b.totalCost - a.totalCost || b.lastMs - a.lastMs || a.label.localeCompare(b.label));
+    const bars = byCost.slice(0, BARS_BEFORE_MORE).map(g => ({ label: g.label, path: g.title || g.label, row: g }));
+    document.getElementById("bar-title").textContent = `Cost per session today${groups.length > BARS_BEFORE_MORE ? ` — the ${BARS_BEFORE_MORE} biggest of ${groups.length}` : ""} (by model)`;
+    drawCharts({
+      labels: bars.map(b => b.label),
+      datasets: modelDatasets(bars.map(b => b.row)),
+      byModel,
+      tooltipTitle: items => (items.length ? bars[items[0].dataIndex].path : ""),
+      avg: groups.length ? groups.reduce((s, g) => s + g.totalCost, 0) / groups.length : null,
+    });
+  }
+
+  const hours = hourRows();
+  document.getElementById("charts").classList.add("merged");
+  const showHours = hours && !privacy; // the privacy mode (the eye) also hides the hour chart: when you worked says as much as a name
+  document.getElementById("hourly-card").hidden = !showHours;
+  if (showHours) drawHourly(hours);
+
+  // the tables: sessions first, projects below
+  const first = document.getElementById("tbl-title");
+  const projectBody = withSessions ? document.getElementById("tbl2-body") : document.querySelector("#tbl tbody");
+  if (withSessions) {
+    document.getElementById("th-first").textContent = "Session";
+    document.getElementById("th-last").hidden = false;
+    document.getElementById("th-last").textContent = "Active";
+    first.textContent = "Sessions today";
+    first.hidden = !withProjects;
+    renderSessionTable(groups, sessions, stats, { today, empty: "No sessions today yet." });
+  } else {
+    document.getElementById("th-first").textContent = "Project";
+  }
+  document.getElementById("card2").hidden = !(withSessions && withProjects);
+  if (withProjects) renderProjectTable(flat, { start: today, end: today }, { body: projectBody, last: false, empty: "No usage recorded today yet." });
+  else document.getElementById("tbl2-body").innerHTML = "";
+}
+document.getElementById("seg-projects").addEventListener("click", () => { todayChart = "projects"; render("today"); });
+document.getElementById("seg-sessions").addEventListener("click", () => { todayChart = "sessions"; render("today"); });
 
 // ---- Projects tab -----------------------------------------------------------------------------------------
 // Everything that was spent, per project, for the chosen period. The table is a tree by folder path: a folder's row
@@ -1098,28 +1309,29 @@ function renderProjects() {
   renderProjectTable(flat, w);
 }
 
-function renderProjectTable(flat, w) {
-  const tbody = document.querySelector("#tbl tbody");
+// `body` = the table body to fill (the Today tab keeps a second table); `last: false` leaves out the Last activity column
+function renderProjectTable(flat, w, { body = document.querySelector("#tbl tbody"), last = true, empty = "No usage in this period." } = {}) {
+  const tbody = body;
   tbody.innerHTML = "";
   if (!flat.length) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="empty" colspan="${columnCount("projects")}">No usage in this period.</td>`;
+    tr.innerHTML = `<td class="empty" colspan="${7 + (HAS_TIME ? 2 : 0) + (last ? 1 : 0)}">${esc(empty)}</td>`;
     tbody.appendChild(tr);
     return;
   }
   const all = flat.reduce((t, r) => addTotals(t, totalsOfRow(r)), emptyTotals());
   const totalTr = document.createElement("tr");
   totalTr.className = "total";
-  totalTr.innerHTML = totalRowHtml("Total", all, [...all.models.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m), all.lastDate, HAS_TIME ? rangeTime(w.start, w.end) : undefined);
+  totalTr.innerHTML = totalRowHtml("Total", all, [...all.models.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m), last ? all.lastDate : undefined, HAS_TIME ? rangeTime(w.start, w.end) : undefined);
   tbody.appendChild(totalTr);
   visibleTreeRows(flat).forEach(r => {
     const tr = document.createElement("tr");
     tr.className = "node" + (r.hasKids ? " has-kids" : "");
     const models = [...r.total.models.entries()].sort((a, b) => b[1] - a[1]).map(([m]) => m);
     const mark = r.hasKids ? (r.open ? "▾" : "▸") : "";
-    tr.innerHTML = totalRowHtml(`<span class="twisty">${mark}</span>${esc(maskName(r.label))}`, r.total, models, r.total.lastDate, { seconds: r.total.timeKnown ? r.total.seconds : null, cost: r.total.timeCost, partial: false })
+    tr.innerHTML = totalRowHtml(`<span class="twisty">${mark}</span>${esc(maskName(r.label))}`, r.total, models, last ? r.total.lastDate : undefined, { seconds: r.total.timeKnown ? r.total.seconds : null, cost: r.total.timeCost, partial: false })
       .replace("<td>", `<td title="${esc(maskName(r.path))}" style="padding-left:${10 + r.depth * 18}px">`); // padding (not margin): wrapped names stay indented
-    if (r.hasKids) tr.addEventListener("click", () => { treeToggles.set(r.id, !r.open); renderProjectTable(flat, w); });
+    if (r.hasKids) tr.addEventListener("click", () => { treeToggles.set(r.id, !r.open); renderProjectTable(flat, w, { body, last, empty }); });
     tbody.appendChild(tr);
   });
 }
@@ -1164,12 +1376,21 @@ function sessionGroups(list) {
   return list.map(s => {
     const models = [...sessionStats(s).models.entries()].sort((a, b) => b[1] - a[1]);
     const g = { label: s.title ? maskText(s.title) : `(untitled) ${shortId(s.id)}`, title: sessionTitle(s), note: sessionNote(s), totalCost: 0, inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
-      lastMs: s.t1, lastDate: dateOfMs(s.t1), activeSeconds: s.seconds > 0 ? s.seconds : null, modelsUsed: models.map(([m]) => m), modelBreakdowns: models.map(([modelName, cost]) => ({ modelName, cost })) };
+      startMs: s.t0, lastMs: s.t1, lastDate: dateOfMs(s.t1), activeSeconds: s.seconds > 0 ? s.seconds : null, modelsUsed: models.map(([m]) => m), modelBreakdowns: models.map(([modelName, cost]) => ({ modelName, cost })) };
     for (const [, , , input, output, cw, cr, , , cost] of s.rows) {
       g.totalCost += cost; g.inputTokens += input; g.outputTokens += output; g.cacheCreationTokens += cw; g.cacheReadTokens += cr;
     }
     return g;
   });
+}
+
+// the three figures of the sessions strip (Sessions and Today tabs)
+function renderSessionStrip(stats) {
+  const sum = k => stats.reduce((s, t) => s + t[k], 0);
+  const pct = (a, b) => (b > 0 ? (a / b * 100).toFixed(1) + "%" : "—");
+  document.getElementById("sess-count").textContent = String(stats.length);
+  document.getElementById("sess-side").textContent = stats.length && can("subagents") ? pct(sum("sideCost"), sum("cost")) : "—";
+  document.getElementById("sess-think").textContent = stats.length && can("thinking") ? pct(sum("thinking"), sum("output")) : "—";
 }
 
 function renderSessions() {
@@ -1184,12 +1405,8 @@ function renderSessions() {
 
   // what the period holds, session by session
   const stats = list.map(sessionStats);
-  const sum = k => stats.reduce((s, t) => s + t[k], 0);
   renderCache(stats.map(t => ({ inputTokens: t.input, cacheCreationTokens: t.cacheCreation, cacheReadTokens: t.cacheRead, cacheSaved: t.saved })));
-  const pct = (a, b) => (b > 0 ? (a / b * 100).toFixed(1) + "%" : "—");
-  document.getElementById("sess-count").textContent = String(list.length);
-  document.getElementById("sess-side").textContent = list.length && can("subagents") ? pct(sum("sideCost"), sum("cost")) : "—";
-  document.getElementById("sess-think").textContent = list.length && can("thinking") ? pct(sum("thinking"), sum("output")) : "—";
+  renderSessionStrip(stats);
 
   // cards: cheapest / average / most expensive session
   const set = (id, label, value) => {
@@ -1221,11 +1438,21 @@ function renderSessions() {
     avg: avgCost,
   });
 
+  renderSessionTable(groups, list, stats);
+}
+
+// `today` (the Today tab): the last column says when in the day the session ran instead of its last day, and a session that began
+// on an earlier day is marked ↩ — its whole cost is counted here, including what was spent before today
+const hhmm = ms => new Date(ms).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+function renderSessionTable(groups, list, stats, { today = null, empty = "No sessions in this period." } = {}) {
+  const sum = k => stats.reduce((s, t) => s + t[k], 0);
   const tbody = document.querySelector("#tbl tbody");
   tbody.innerHTML = "";
+  const note = document.getElementById("tbl-note");
+  note.hidden = true;
   if (!groups.length) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="empty" colspan="${columnCount("sessions")}">No sessions in this period.</td>`;
+    tr.innerHTML = `<td class="empty" colspan="${columnCount("sessions")}">${esc(empty)}</td>`;
     tbody.appendChild(tr);
     return;
   }
@@ -1233,14 +1460,23 @@ function renderSessions() {
   const models = [...stats.reduce((m, t) => { t.models.forEach((c, k) => m.set(k, (m.get(k) || 0) + c)); return m; }, new Map())].sort((a, b) => b[1] - a[1]).map(([m]) => m);
   const totalTr = document.createElement("tr");
   totalTr.className = "total";
-  totalTr.innerHTML = totalRowHtml("Total", all, models, list.reduce((d, s) => { const x = dateOfMs(s.t1); return x > d ? x : d; }, ""), HAS_TIME ? { seconds: null } : undefined);
+  totalTr.innerHTML = totalRowHtml("Total", all, models, today ? "" : list.reduce((d, s) => { const x = dateOfMs(s.t1); return x > d ? x : d; }, ""), HAS_TIME ? { seconds: null } : undefined);
   tbody.appendChild(totalTr);
+  let earlier = 0;
   groups.forEach(g => {
     const tr = document.createElement("tr");
     const time = HAS_TIME ? { seconds: g.activeSeconds, cost: g.totalCost, partial: false } : undefined;
-    tr.innerHTML = totalRowHtml(esc(g.label) + (g.note ? `<span class="cell-note">${esc(g.note)}</span>` : ""), g, g.modelsUsed, g.lastDate, time).replace("<td>", `<td title="${esc(g.title)}">`);
+    const early = today && dateOfMs(g.startMs) < today;
+    if (early) earlier++;
+    const when = !today ? g.lastDate : `${early ? `↩ ${dateOfMs(g.startMs).slice(5)} ` : ""}${hhmm(g.startMs)}–${hhmm(g.lastMs)}`;
+    tr.innerHTML = totalRowHtml(esc(g.label) + (g.note ? `<span class="cell-note">${esc(g.note)}</span>` : ""), g, g.modelsUsed, when, time).replace("<td>", `<td title="${esc(g.title)}">`)
+      .replace('<td class="nowrap">', early ? `<td class="nowrap" title="Started ${dateOfMs(g.startMs)} ${hhmm(g.startMs)}: the whole session cost is counted here, including what was spent before today">` : '<td class="nowrap">');
     tbody.appendChild(tr);
   });
+  if (earlier) {
+    note.textContent = `↩ the session began on an earlier day: its whole cost is counted here, including what was spent before today, so the sessions can add up to more than the projects.`;
+    note.hidden = false;
+  }
 }
 
 function currentView() {

@@ -19,7 +19,7 @@ test("the four summary cards are gone and the breakdown table leads with a Total
   assert.ok(html.includes("tbody tr.total td"));
   assert.ok(html.includes('id="kpi-min"') && html.includes('id="kpi-avg"') && html.includes('id="kpi-max"'), "min / avg / max stay");
   // the Total row is inserted before the per-period rows
-  assert.ok(html.indexOf('tr.className = "total"') < html.indexOf("(byProject ? rows : [...rows].reverse()).forEach"));
+  assert.ok(html.indexOf('tr.className = "total"') < html.indexOf("[...rows].reverse().forEach"));
 });
 
 test("the hidden attribute really hides: a global [hidden] rule beats any author display (the period chips are display:flex)", () => {
@@ -32,7 +32,7 @@ test("the hidden attribute really hides: a global [hidden] rule beats any author
 
 test("the figures live in ONE block: three rows (cost, cache, sessions) of three label / value cells, rows divided by a line", () => {
   assert.doesNotMatch(html, /kpis-stats/, "the separate card strips are gone");
-  const block = html.match(/<div class="kpi-block">([\s\S]*?)\n  <\/div>\n\n  <div class="grid">/);
+  const block = html.match(/<div class="kpi-block">([\s\S]*?)\n  <\/div>\n\n  <!--[^>]*-->\n  <div class="charts" id="charts">/);
   assert.ok(block, "one .kpi-block followed by the charts");
   const rows = [...block[1].matchAll(/<div class="kpi-row"(?: id="([\w-]+)")?( hidden)?>/g)].map(m => [m[1], Boolean(m[2])]);
   assert.deepEqual(rows, [["cost-strip", false], ["cache-strip", false], ["session-strip", true]], "min/avg/max, cache, sessions (the last only on its tab)");
@@ -76,7 +76,7 @@ test("print stylesheet: it comes last so it wins over both themes, and the print
   assert.match(html, /\.print-context \{ display: none; \}/);
   assert.match(html, /\.print-context \{ display: block;/, "shown only inside @media print");
   assert.ok(html.indexOf(".print-context { display: none; }") < html.indexOf("@media print"));
-  assert.match(html, /<div class="card table-card">\s*<table id="tbl">/);
+  assert.match(html, /<div class="card table-card">\s*<h3 id="tbl-title" hidden><\/h3>\s*<table id="tbl">/);
   assert.match(html, /<span class="links"><a href="https:\/\/github\.com\/okrasn\/ai-usage-cost"/, "the links are marked so the print sheet can drop them");
   assert.doesNotMatch(html, /Claude Usage Dashboard/, "the footer follows the rename");
 });

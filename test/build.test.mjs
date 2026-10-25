@@ -343,6 +343,20 @@ test("payload.projects: day × project × model rows for the whole history, pric
   assert.equal(dataOf(readFileSync(cc.out, "utf8")).projects, null);
 });
 
+test("payload.hours: cost per 15-minute bucket and model for the two newest days with usage, priced, projects added up", async () => {
+  const s = setup({ fetch: noNet, ...PRICED });
+  s.deps.readLogs = () => withBuckets([projCell("2026-10-08", "~/ok/app"), projCell("2026-10-08", "~/ok/lib", "claude-sonnet-5", 500_000), projCell("2026-10-08", "~/ok/app", "claude-opus-5"), projCell("2026-10-07", "~/ok/app"), projCell("2026-10-06", "~/ok/app")], statsOf());
+  await main(["--no-open", "--template", s.template, "--out", s.out, "--config", cfgWithPrice(s.dir, { prices: { "claude-sonnet-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 }, "claude-opus-5": { input: 5, output: 25, cacheWrite: 6, cacheRead: 0.5 } } })], s.deps);
+  const { hours } = dataOf(readFileSync(s.out, "utf8"));
+  const noon = d => new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10), 12).getTime();
+  const bucket = d => Math.floor(noon(d) / 900000) * 900000;
+  assert.deepEqual(hours, [[bucket("2026-10-07"), "claude-sonnet-5", 2], [bucket("2026-10-08"), "claude-opus-5", 5], [bucket("2026-10-08"), "claude-sonnet-5", 3]], "2026-10-06 is too old; two sonnet projects in one bucket add up to $3");
+
+  const cc = setup();
+  await main(["--no-open", "--source", "ccusage", "--template", cc.template, "--out", cc.out, "--config", "/x"], cc.deps);
+  assert.equal(dataOf(readFileSync(cc.out, "utf8")).hours, undefined, "the ccusage source has no time of day");
+});
+
 test("payload.projects: every row carries the estimated cache saving at the current prices; a model without a price carries none", async () => {
   const s = setup({ fetch: noNet, ...PRICED });
   s.deps.readLogs = () => withBuckets([
@@ -569,7 +583,7 @@ test("agents: a second agent gets its own data under `more`, the first stays at 
   assert.equal(data.agents[1].label, "Google Gemini");
   assert.deepEqual(data.daily.map(d => [d.date, d.totalCost]), [["2026-10-08", 2]], "Claude: $2 per million input tokens");
   assert.deepEqual(data.more.gemini.daily.map(d => [d.date, d.totalCost]), [["2026-10-07", 1], ["2026-10-08", 3]], "Gemini: $1 per million, its own days");
-  assert.deepEqual(Object.keys(data.more.gemini).sort(), ["daily", "monthly", "projects", "sessions", "time", "weekly"]);
+  assert.deepEqual(Object.keys(data.more.gemini).sort(), ["daily", "hours", "monthly", "projects", "sessions", "time", "weekly"]);
   assert.equal(data.more.gemini.monthly[0].totalCost, 4);
   assert.deepEqual(data.more.gemini.projects.map(r => r.project), ["~/g", "~/g"]);
   assert.equal(data.projects.every(r => r.project === "~/ok/a"), true, "no Gemini project leaks into Claude's rows");

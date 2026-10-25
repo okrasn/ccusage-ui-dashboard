@@ -12,14 +12,14 @@ import { classicRow } from "./helpers.mjs";
 const TEMPLATE = readFileSync(new URL("../template.html", import.meta.url), "utf8");
 const NOW = new Date(2026, 9, 8, 12, 0, 0); // local 2026-10-08
 
-function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), storage = {}, saved = [], sessions, agents, more, version, weekStartDay = "monday", keepDefaults = false, now = NOW } = {}) {
+function openPage(dailyRows, { projects, time, hours, generatedAt = NOW.toISOString(), storage = {}, saved = [], sessions, agents, more, version, weekStartDay = "monday", keepDefaults = false, now = NOW } = {}) {
   const daily = normalizeDaily({ daily: dailyRows });
   const measured = new Map(time?.days ?? []); // what build.mjs does: each day's active seconds ride on its row
   for (const row of daily) if (measured.has(row.date)) row.activeSeconds = measured.get(row.date);
   const savedBy = new Map(saved); // date → estimated cache saving (what dailyFromCells attaches in the real pipeline)
   for (const row of daily) if (savedBy.has(row.date)) row.cacheSaved = savedBy.get(row.date);
   const periods = buildPeriods(daily, { weekStart: "monday" });
-  const html = renderHtml(TEMPLATE, { daily: periods.daily, weekly: periods.weekly, monthly: periods.monthly, generatedAt, unpriced: [], ...(projects ? { projects } : {}), ...(time ? { time } : {}), ...(sessions ? { sessions } : {}), ...(agents ? { agents } : {}), ...(more ? { more } : {}), ...(version ? { version } : {}), ...(weekStartDay ? { weekStartDay } : {}) }, "");
+  const html = renderHtml(TEMPLATE, { daily: periods.daily, weekly: periods.weekly, monthly: periods.monthly, generatedAt, unpriced: [], ...(projects ? { projects } : {}), ...(time ? { time } : {}), ...(sessions ? { sessions } : {}), ...(hours ? { hours } : {}), ...(agents ? { agents } : {}), ...(more ? { more } : {}), ...(version ? { version } : {}), ...(weekStartDay ? { weekStartDay } : {}) }, "");
   const start = html.indexOf("<script>\nconst DATA");
   const script = html.slice(start + "<script>\n".length, html.indexOf("</script>", start));
 
@@ -68,7 +68,7 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     constructor(...a) { a.length ? super(...a) : super(now.getTime()); }
   }
   const charts = {};
-  class FakeChart { constructor(canvas, cfg) { charts[cfg.type] = cfg; } destroy() {} }
+  class FakeChart { constructor(canvas, cfg) { charts[canvas === nodes.get("hourly") ? "hourly" : cfg.type] = cfg; } destroy() {} }
   const ctx = vm.createContext({ document, window, Date: FakeDate, Chart: FakeChart, localStorage: { getItem: k => storage[k] ?? null, setItem(k, v) { storage[k] = v; } } });
   vm.runInContext(script, ctx);
   // Daily / Weekly / Monthly open on their first "Last …" window. Most tests below were written when they showed the whole current
@@ -80,6 +80,14 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     show(view) { vm.runInContext(`render(${JSON.stringify(view)})`, ctx); },
     cards: () => ({ min: [text("kpi-min-label"), text("kpi-min")], avg: [text("kpi-avg-label"), text("kpi-avg")], max: [text("kpi-max-label"), text("kpi-max")] }),
     rows: () => tbody.children,
+    rows2: () => byId("tbl2-body").children, // the Today tab's second table (projects, below the sessions)
+    isHidden: id => byId(id).hidden,
+    hasClass: (id, c) => byId(id).classList.contains(c),
+    textOf: id => byId(id).textContent,
+    clickSeg: mode => byId("seg-" + mode).handlers.click(),
+    segActive: () => ["projects", "sessions"].filter(m => byId("seg-" + m).classList.contains("active")),
+    hourly: () => (charts.hourly ? JSON.parse(JSON.stringify(charts.hourly)) : null),
+    hourlyConfig: () => charts.hourly,
     // user actions, through the handlers the page registered itself
     clickTab: view => tabs.find(t => t.dataset.view === view).handlers.click(),
     clickRange: r => chips.find(c => c.dataset.range === r).handlers.click(),
@@ -148,6 +156,8 @@ function openPage(dailyRows, { projects, time, generatedAt = NOW.toISOString(), 
     // everything a viewer could read that mentions a project: table html, chart labels, tooltip titles, cards
     visibleText: () => JSON.stringify([tbody.children.map(r => r.innerHTML), charts.bar.data.labels, charts.bar.options.plugins.tooltip.callbacks.title(charts.bar.data.labels.map((label, dataIndex) => ({ dataIndex, label }))), ...["min", "avg", "max"].map(k => text("kpi-" + k + "-label"))]),
     barTitle: () => byId("bar-title").textContent,
+    // the hover path of every tree row (after the Total row)
+    treeTitles: () => tbody.children.slice(1).map(r => r.innerHTML.match(/<td title="([^"]*)"/)?.[1] ?? null),
     cellTitles: () => tbody.children.map(r => r.innerHTML.match(/<td( title="([^"]*)")?>/)?.[2] ?? null),
     barConfig: () => charts.bar, // the raw config, with its callbacks
     bar: () => JSON.parse(JSON.stringify(charts.bar)),
@@ -332,27 +342,29 @@ const PROJECTS = [
 ];
 const withToday = () => openPage([D(TODAY, 45), D("2026-10-07", 99)], { projects: PROJECTS });
 
-test("Today tab: the table has one row per project of today, most expensive first, under a Total row", () => {
+test("Today tab: the projects table is the Projects tab's tree for today, under a Total row", () => {
   const p = withToday();
   p.show("today");
   assert.equal(p.header(), "Project");
+  assert.equal(p.lastHeaderHidden(), true, "every row is today: no Last activity column");
   const [total, ...rest] = p.rows();
   assert.equal(total.className, "total");
-  assert.deepEqual(rest.map(r => r.innerHTML.match(/<td[^>]*>([^<]*)<\/td>/)[1]), ["code_p/app", "code/terraform-config", "web/app", "(unattributed)"]);
-  assert.deepEqual(rest.map(r => [...r.innerHTML.matchAll(/<td class="num"[^>]*>([^<]*)<\/td>/g)][0][1]), ["$30.00", "$13.50", "$1.00", "$0.50"]);
+  assert.deepEqual(p.tree().map(r => [r.label, r.depth, r.cost]), [
+    ["~/ok", 0, "$44.50"], ["code_p/app", 1, "$30.00"], ["code", 1, "$14.50"], ["terraform-config", 2, "$13.50"], ["web/app", 2, "$1.00"], ["(unattributed)", 0, "$0.50"],
+  ], "folders add up what is below them; the unattributed usage is a row of its own");
   const cols = [...total.innerHTML.matchAll(/<td class="num"[^>]*>([^<]*)<\/td>/g)].map(m => m[1]);
   assert.deepEqual(cols, ["$45.00", "500", "1k", "1.5k", "2k"], "today's five project×model rows × (100, 200, 300, 400); yesterday is excluded");
-  assert.ok(!p.rows().some(r => r.innerHTML.includes("yesterday-only")), "yesterday's project is not shown");
+  assert.ok(!rest.some(r => r.innerHTML.includes("yesterday-only")), "yesterday's project is not shown");
 });
 
-test("Today tab: a project's Models cell lists its models, the most expensive first; projects with the same folder name get a longer label", () => {
+test("Today tab: a project's Models cell lists its models, the most expensive first; the full path is on the cell's tooltip", () => {
   const p = withToday();
   p.show("today");
-  const models = Object.fromEntries(p.rows().slice(1).map(r => { const tds = [...r.innerHTML.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(m => m[1]); return [tds[0], tds.at(-1)]; }));
+  const models = Object.fromEntries(p.tree().map(r => [r.label, r.models]));
   assert.equal(models["code_p/app"], "sonnet-5, opus-5");
   assert.equal(models["web/app"], "haiku-4-5");
-  assert.equal(models["code/terraform-config"], "sonnet-5");
-  assert.deepEqual(p.cellTitles().slice(1), ["~/ok/code_p/app", "~/ok/code/terraform-config", "~/ok/code/web/app", "unattributed"], "the full path is on the cell's tooltip");
+  assert.equal(models["terraform-config"], "sonnet-5");
+  assert.deepEqual(p.treeTitles().filter(t => t.startsWith("~/ok/code")), ["~/ok/code_p/app", "~/ok/code", "~/ok/code/terraform-config", "~/ok/code/web/app"]);
 });
 
 test("Today tab: the bar chart has one stack per project, split by model; the doughnut is today's cost by model", () => {
@@ -369,11 +381,15 @@ test("Today tab: the bar chart has one stack per project, split by model; the do
   assert.deepEqual(Object.fromEntries(d.labels.map((l, i) => [l, d.datasets[0].data[i]])), { "sonnet-5": 34, "opus-5": 10, "haiku-4-5": 1 });
 });
 
-test("Today tab: Min / Avg / Max stay the last-30-days daily statistics", () => {
+test("Today tab: the figures are today's cost and how it compares with the average day of the last 30 days; without time data the last one is the maximum", () => {
   const p = withToday();
   p.show("today");
+  assert.deepEqual(p.cards().min, ["Today · 2026-10-08", "$45.00"]);
+  assert.deepEqual(p.cards().avg, ["Vs avg / day · $72.00 · 2 of 30 days", "−38%"], "45 against (45 + 99) / 2");
   assert.deepEqual(p.cards().max, ["Max cost / day · 2026-10-07", "$99.00"]);
-  assert.equal(p.cards().avg[0], "Avg cost / day · 2 of last 30 days");
+  const only = openPage([D(TODAY, 45)], { projects: PROJECTS.filter(r => r.date === TODAY) });
+  only.show("today");
+  assert.equal(only.cards().avg[1], "—", "today is the only day: nothing to compare with");
 });
 
 test("Today tab with no usage today: a clear message instead of an empty table; other tabs switch the layout back", () => {
@@ -415,7 +431,8 @@ test("project labels: two path parts by default, longer only when two projects w
   const plain = openPage([D(TODAY, 3)], { projects: [P(TODAY, "~", "claude-sonnet-5", 2), P(TODAY, "~/.claude/projects", "claude-sonnet-5", 1), P(TODAY, "/srv/api/", "claude-sonnet-5", 0.5)] });
   plain.show("today");
   assert.deepEqual(plain.bar().data.labels, ["Total", "~", ".claude/projects", "srv/api"], "short paths stay short; the old '…/projects' no longer looks like a mystery folder 'projects'");
-  assert.deepEqual(plain.cellTitles().slice(1), ["~", "~/.claude/projects", "/srv/api/"], "full path on the tooltip");
+  const tip = i => plain.barConfig().options.plugins.tooltip.callbacks.title([{ dataIndex: i, label: "x" }]);
+  assert.deepEqual([tip(1), tip(2), tip(3)], ["~", "~/.claude/projects", "/srv/api/"], "full path on the tooltip");
 });
 
 test("bar chart axis: labels longer than 20 characters are clipped with an ellipsis; data, tooltip and table keep the full text", () => {
@@ -719,8 +736,8 @@ test("Time column on Today: per project, with — for a project that has no meas
   const time = withTime([[TODAY, 5400]], [[TODAY, "~/ok/a", 3600], [TODAY, "~/ok/b", 3600], ["2026-10-07", "~/ok/c", 99]]);
   const p = openPage([D(TODAY, 9)], { projects, time });
   p.show("today");
-  // a and b overlapped: 1h each, but only 1h30m of real time in total; c has time only on another day
-  assert.deepEqual(p.timeCells(), ["1h 30m", "1h", "1h", "—"]);
+  // a and b overlapped: 1h each, but only 1h30m of real time in total (the folder ~/ok adds its children up: 2h); c has time only on another day
+  assert.deepEqual(p.timeCells(), ["1h 30m", "2h", "1h", "1h", "—"]);
 });
 
 test("Time column on Projects: folders add up their children, the Total is the real time of the period, ≥ when days are unmeasured", () => {
@@ -805,7 +822,7 @@ test("Rate column on Today: per project, — for a project without measured time
   const p = openPage([D(TODAY, 9)], { projects, time });
   p.show("today");
   // a and b overlapped (1h each, 1h30m together): the Total is $9 / 1.5h, not $9 / 2h
-  assert.deepEqual(p.rateCells(), ["$6.00/h", "$5.00/h", "$3.00/h", "—"]);
+  assert.deepEqual(p.rateCells(), ["$6.00/h", "$4.00/h", "$5.00/h", "$3.00/h", "—"], "the folder ~/ok: $8 over 2h");
 });
 
 test("Rate column on Projects: folders divide their summed cost by their summed time, the Total by the real time", () => {
@@ -888,7 +905,7 @@ test("Average line: Today draws it at the Avg card's value, whether the bars are
   // daily average over the last 30 days = (30 + 6) / 2 = 18, although both of today's projects cost far less
   const byProject = openPage([D("2026-10-07", 30), D(TODAY, 6)], { projects: [P(TODAY, "~/ok/a", "claude-sonnet-5", 4), P(TODAY, "~/ok/b", "claude-sonnet-5", 2)] });
   byProject.show("today");
-  assert.equal(byProject.cards().avg[1], "$18.00");
+  assert.match(byProject.cards().avg[0], /\$18\.00/);
   assert.equal(avgOf(byProject), 18, "the same value as the card, not the average per project");
   assert.ok(byProject.barConfig().options.scales.y.suggestedMax >= 18, "the axis reaches the line even though every bar is lower");
   const noneToday = openPage([D(TODAY, 1)], { projects: [P("2026-10-07", "~/ok/old", "claude-sonnet-5", 1)] });
@@ -1005,9 +1022,9 @@ test("Privacy: Today by project — the closed eye masks every segment in the ta
   assert.deepEqual(p.privacyButton(), { hidden: false, on: true, pressed: "true", title: "Show project names", label: "Show project names", eye: "none", eyeOff: "" });
   assert.deepEqual(leaks(p), [], "no project name is left anywhere");
   assert.deepEqual([...p.bar().data.labels], ["Total", "****/****", "****/****", "****/****", "****/****", "~", "(unattributed)"]);
-  assert.deepEqual(p.cellTitles().slice(1), ["~/****/****/****/****", "~/****/****/****", "/****/****/****", "C:\\****\\****\\****", "~", "unattributed"], "the hover path is masked per segment; ~ is not a name");
+  assert.deepEqual(p.treeTitles(), ["~/****", "~/****/****/****/****", "~/****/****/****", "/****/****/****", "C:\\****\\****\\****", "~", ""], "the hover path is masked per segment; ~ is not a name");
   const html = p.rows()[1].innerHTML;
-  assert.match(html, /\$5\.00/, "the numbers are untouched");
+  assert.match(html, /\$8\.00/, "the numbers are untouched (the folder ~/ok adds up its two projects)");
   const title = items => p.barConfig().options.plugins.tooltip.callbacks.title(items);
   assert.equal(title([{ dataIndex: 1, label: "x" }]), "~/****/****/****/****");
   assert.equal(title([{ dataIndex: 2, label: "x" }]), "~/****/****/****");
@@ -1985,4 +2002,168 @@ test("model colours: same colour for a model in the bars and the doughnut; the p
   for (const [m, colour] of Object.entries(printed)) assert.ok(contrast(colour, PANEL.light) >= MIN_CONTRAST.light, `${m} ${colour} on paper`);
   p.firePrint("afterprint");
   assert.deepEqual(barColours(p), dark);
+});
+
+// ---- Today tab: sessions, the chart switch, the hour-by-hour chart ----------------------------------------------------
+const NOON = ms(10, 8, 12);
+const todaySessions = () => [
+  S("t-morning", { title: "Morning fix", t0: ms(10, 8, 9), t1: ms(10, 8, 10), seconds: 3600, rows: [SR("fix/a", 4)] }),
+  S("t-carried", { title: "Carried over", t0: ms(10, 7, 22), t1: ms(10, 8, 11), seconds: 1800, rows: [SR("main", 9)] }),
+  S("yesterday", { title: "Yesterday only", t0: ms(10, 7, 9), t1: ms(10, 7, 10), rows: [SR("main", 50)] }),
+];
+const HOURS = [[ms(10, 8, 9), "claude-sonnet-5", 1.5], [ms(10, 8, 9) + 900000, "claude-sonnet-5", 0.5], [ms(10, 8, 11), "claude-opus-5", 3], [ms(10, 7, 23), "claude-sonnet-5", 7]];
+const richToday = (extra = {}) => openPage([D(TODAY, 45), D("2026-10-07", 99)], { projects: PROJECTS, sessions: todaySessions(), time: withTime([[TODAY, 3600]], []), hours: HOURS, ...extra });
+
+test("Today tab: sessions first, projects below; both are today's, the session table says when each ran", () => {
+  const p = richToday();
+  p.show("today");
+  assert.equal(p.header(), "Session");
+  assert.equal(p.textOf("tbl-title"), "Sessions today");
+  assert.equal(p.isHidden("tbl-title"), false);
+  assert.equal(p.isHidden("card2"), false);
+  assert.equal(p.lastHeaderHidden(), false);
+  assert.equal(p.textOf("th-last"), "Active");
+  const rows = p.tableRows();
+  assert.deepEqual(rows.map(r => r.label), ["Total", "Carried over", "Morning fix"], "newest first; yesterday's session is not part of the day");
+  assert.deepEqual(rows.map(r => r.nums[0]), ["$13.00", "$9.00", "$4.00"], "whole session costs");
+  assert.deepEqual(rows.slice(1).map(r => r.html.match(/<td class="nowrap"[^>]*>([^<]*)<\/td>/)[1]), ["↩ 10-07 22:00–11:00", "09:00–10:00"], "a session that began earlier is marked and shows its first day");
+  assert.match(rows[1].html, /title="Started 2026-10-07 22:00: the whole session cost is counted here/);
+  assert.equal(p.isHidden("tbl-note"), false, "the note explains why sessions can add up to more than projects");
+  assert.match(p.textOf("tbl-note"), /^↩ the session began on an earlier day/);
+  assert.equal(p.rows2().length > 0 && p.rows2()[0].className, "total", "the projects table below starts with its Total");
+  assert.deepEqual(p.rows2().slice(1).map(r => r.innerHTML.match(/<span class="twisty">[^<]*<\/span>([^<]*)<\/td>/)?.[1]).filter(Boolean), ["~/ok", "code_p/app", "code", "terraform-config", "web/app", "(unattributed)"]);
+  assert.doesNotMatch(p.rows2()[0].innerHTML, /nowrap/, "no Last activity column in the projects table");
+});
+
+test("Today tab: the figures strip shows the day's sessions; the Total cost of the day comes from the projects", () => {
+  const p = richToday();
+  p.show("today");
+  assert.equal(p.sessionStripHidden(), false);
+  assert.equal(p.sessionStrip().count, "2");
+  assert.deepEqual(p.cards().min, ["Today · 2026-10-08", "$45.00"]);
+  assert.deepEqual(p.cards().max, ["Active time · $45.00/h", "1h"], "with time data the third figure is the time worked and its rate");
+});
+
+test("Today tab: the chart switches between projects and sessions; the doughnut stays today's cost by model", () => {
+  const p = richToday();
+  p.show("today");
+  assert.equal(p.isHidden("chart-mode"), false);
+  assert.deepEqual(p.segActive(), ["sessions"], "sessions first: the day's biggest sessions");
+  assert.equal(p.barTitle(), "Cost per session today (by model)");
+  assert.deepEqual([...p.bar().data.labels], ["Carried over", "Morning fix"], "the biggest first");
+  const doughnut = JSON.stringify(p.doughnut().data);
+  p.clickSeg("projects");
+  assert.deepEqual(p.segActive(), ["projects"]);
+  assert.equal(p.barTitle(), "Cost per project today (by model)");
+  assert.equal(p.bar().data.labels[0], "Total", "the Total bar against the daily average");
+  assert.equal(JSON.stringify(p.doughnut().data), doughnut);
+  p.clickSeg("sessions");
+  assert.equal(p.barTitle(), "Cost per session today (by model)");
+});
+
+test("Today tab: with sessions but no project data the sessions take the place of both the table and the chart", () => {
+  const p = openPage([D(TODAY, 13)], { sessions: todaySessions() });
+  p.show("today");
+  assert.equal(p.header(), "Session");
+  assert.equal(p.isHidden("card2"), true);
+  assert.equal(p.isHidden("chart-mode"), true, "nothing to switch to");
+  assert.equal(p.barTitle(), "Cost per session today (by model)");
+  assert.equal(p.isHidden("tbl-title"), true, "a single table needs no heading");
+  assert.deepEqual(p.tableRows().map(r => r.label), ["Total", "Carried over", "Morning fix"]);
+});
+
+test("Today tab: with project data but no sessions the layout is the projects table alone", () => {
+  const p = openPage([D(TODAY, 45)], { projects: PROJECTS });
+  p.show("today");
+  assert.equal(p.header(), "Project");
+  assert.equal(p.isHidden("card2"), true);
+  assert.equal(p.isHidden("chart-mode"), true);
+  assert.equal(p.sessionStripHidden(), true);
+  assert.equal(p.tree()[0].label, "~/ok");
+});
+
+test("Today tab: no sessions yet today → a clear message in the sessions table", () => {
+  const p = openPage([D(TODAY, 45)], { projects: PROJECTS, sessions: todaySessions().filter(s => s.id === "yesterday") });
+  p.show("today");
+  assert.equal(p.rows().length, 1);
+  assert.match(p.rows()[0].innerHTML, /No sessions today yet\./);
+  assert.equal(p.sessionStrip().count, "0");
+});
+
+test("Today tab: the hour-by-hour chart sums today's buckets into local hours, split by model; yesterday's are left out", () => {
+  const p = richToday();
+  p.show("today");
+  assert.equal(p.isHidden("hourly-card"), false);
+  assert.equal(p.hasClass("charts", "merged"), true, "one panel for the hour chart and the two charts under it");
+  const h = p.hourly();
+  assert.equal(h.data.labels.length, 24);
+  assert.deepEqual(h.data.labels.slice(8, 12), ["08", "09", "10", "11"]);
+  const by = Object.fromEntries(h.data.datasets.map(d => [d.label, d.data]));
+  assert.equal(by["sonnet-5"][9], 2, "two buckets of the 09:00 hour: 1.5 + 0.5");
+  assert.equal(by["opus-5"][11], 3);
+  assert.equal(by["sonnet-5"][23], 0, "23:00 yesterday is not today");
+  assert.equal(p.hourlyConfig().options.plugins.tooltip.callbacks.title([{ dataIndex: 9 }]), "09:00–09:59");
+});
+
+test("Today tab: no hour data (ccusage source, or nothing today) → no hourly card; other tabs hide everything Today added", () => {
+  const none = richToday({ hours: undefined });
+  none.show("today");
+  assert.equal(none.isHidden("hourly-card"), true);
+  const old = richToday({ hours: [[ms(10, 7, 9), "claude-sonnet-5", 1]] });
+  old.show("today");
+  assert.equal(old.isHidden("hourly-card"), true);
+
+  const p = richToday();
+  p.show("today");
+  p.clickTab("daily");
+  for (const id of ["hourly-card", "card2", "chart-mode", "tbl-title", "tbl-note"]) assert.equal(p.isHidden(id), true, id);
+  assert.equal(p.textOf("th-last"), "Last activity");
+  assert.equal(p.hasClass("charts", "merged"), false);
+  assert.equal(p.sessionStripHidden(), true);
+  p.clickTab("today");
+  assert.equal(p.isHidden("hourly-card"), false, "and they come back");
+});
+
+test("Privacy: the closed eye also hides the hour-by-hour chart on Today, and the open eye brings it back", () => {
+  const p = richToday();
+  p.show("today");
+  assert.equal(p.isHidden("hourly-card"), false);
+  p.clickPrivacy();
+  assert.equal(p.isHidden("hourly-card"), true);
+  assert.equal(p.hasClass("charts", "merged"), true, "the other two charts stay in their panel");
+  p.clickPrivacy();
+  assert.equal(p.isHidden("hourly-card"), false);
+  assert.equal(p.hourly().data.labels.length, 24, "redrawn");
+});
+
+test("Today tab: the hour chart marks the current moment, so hours still to come are not mistaken for hours without work", () => {
+  const p = richToday(); // the page's clock stands at 12:00
+  p.show("today");
+  const cfg = p.hourlyConfig();
+  assert.equal(cfg.options.plugins.nowLine.at, 12);
+  assert.equal(cfg.plugins.length, 1, "the plugin that draws the line is registered with the chart");
+  assert.equal(cfg.plugins[0].id, "nowLine");
+  const calls = [];
+  const ctx = new Proxy({}, { get: (_, k) => (...a) => { calls.push([k, ...a]); }, set: (_, k, v) => { calls.push(["set " + k, v]); return true; } });
+  cfg.plugins[0].afterDatasetsDraw({ ctx, chartArea: { left: 100, right: 340, top: 10, bottom: 90 } }, {}, cfg.options.plugins.nowLine);
+  assert.deepEqual(calls.filter(c => c[0] === "moveTo" || c[0] === "lineTo"), [["moveTo", 220, 10], ["lineTo", 220, 90]], "noon is the middle of the 24 hours");
+  assert.deepEqual(calls.find(c => c[0] === "fillText").slice(0, 2), ["fillText", "now"]);
+});
+
+test("Today tab: sessions with the same title are told apart by their start time, in the row's note and in the tooltip", () => {
+  const twins = [
+    S("a", { title: "Same title", t0: ms(10, 8, 9), t1: ms(10, 8, 10), rows: [SR("feature/x", 2)] }),
+    S("b", { title: "Same title", t0: ms(10, 8, 11), t1: ms(10, 8, 12), rows: [SR("feature/x", 3)] }),
+    S("c", { title: "Carried", t0: ms(10, 7, 22), t1: ms(10, 8, 1), rows: [SR("main", 1)] }),
+  ];
+  const p = openPage([D(TODAY, 6)], { projects: PROJECTS, sessions: twins });
+  p.show("today");
+  const rows = p.tableRows().slice(1);
+  assert.deepEqual(rows.map(r => r.note), ["from 11:00 · feature/x", "from 09:00 · feature/x", "from 10-07 22:00 · main"]);
+  assert.match(rows[0].title, /^11:00–12:00 · /);
+  assert.match(rows[2].title, /^10-07 22:00–01:00 · /);
+  p.clickSeg("sessions");
+  const tip = p.barConfig().options.plugins.tooltip.callbacks.title;
+  assert.ok(tip([{ dataIndex: 0 }]).startsWith("11:00–12:00 · "), "the dearer one comes first and shows its own time");
+  assert.ok(tip([{ dataIndex: 1 }]).startsWith("09:00–10:00 · "));
 });

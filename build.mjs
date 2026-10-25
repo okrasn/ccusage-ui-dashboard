@@ -134,7 +134,7 @@ export async function main(argv, deps = {}) {
     });
   const readOpts = { projects: config.projects === "on", time: config.time === "on", idleMinutes: config.idleMinutes, sessions: config.sessions === "on", titles: config.sessionTitles === "on" };
   const agentList = selectAgents(config.agents, registry).map(a => ({ id: a.id, label: a.label, capabilities: a.capabilities, read: () => a.read(readOpts) }));
-  const { daily, unpriced, source, prices, history, projects, time, sessions, agents, extra } = await loadDaily({
+  const { daily, unpriced, source, prices, history, projects, time, sessions, hours, agents, extra } = await loadDaily({
     source: opts.source ?? config.source,
     agents: agentList,
     fetchCcusage: fetch,
@@ -151,12 +151,12 @@ export async function main(argv, deps = {}) {
     const seconds = new Map(view.time?.days ?? []);
     for (const row of view.daily) if (seconds.has(row.date)) row.activeSeconds = seconds.get(row.date);
     const periods = buildPeriods(view.daily, { weekStart: config.weekStart });
-    return { daily: periods.daily, weekly: periods.weekly, monthly: periods.monthly, projects: view.projects, time: view.time, sessions: view.sessions };
+    return { daily: periods.daily, weekly: periods.weekly, monthly: periods.monthly, projects: view.projects, time: view.time, sessions: view.sessions, hours: view.hours };
   };
   // the first agent's data sits at the top level, the page's other agents (if any) under `more`, by id
   const more = Object.fromEntries(Object.entries(extra).map(([id, view]) => [id, finish(view)]));
   const payload = {
-    ...finish({ daily, projects, time, sessions }),
+    ...finish({ daily, projects, time, sessions, hours }),
     weekStartDay: weekStartName(config.weekStart),
     generatedAt: now.toISOString(),
     version: readVersion(HERE),
