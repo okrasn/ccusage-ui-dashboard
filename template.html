@@ -34,6 +34,7 @@
   .kpi-block { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 20px; padding: 0 16px; overflow: hidden; }
   .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); }
   .kpi-row + .kpi-row { border-top: 1px solid var(--border); }
+  .kpi-row.two { grid-template-columns: repeat(2, 1fr); }
   .tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
   .tabs { display: flex; gap: 4px; align-items: center; }
   .tab-sep { width: 1px; height: 22px; background: var(--border); margin: 0 8px; flex: none; } /* time views | views by what the money went to */
@@ -256,6 +257,11 @@
     <div class="kpi"><div class="label" id="kpi-avg-label">Avg cost</div><div class="value" id="kpi-avg">—</div></div>
     <div class="kpi"><div class="label" id="kpi-max-label">Max cost</div><div class="value" id="kpi-max">—</div></div>
   </div>
+  <div class="kpi-row" id="today-strip" hidden>
+    <div class="kpi" id="today-time-tile"><div class="label" id="kpi-time-label">Active time</div><div class="value" id="kpi-time">—</div></div>
+    <div class="kpi"><div class="label" id="kpi-today-label">Today</div><div class="value" id="kpi-today">—</div></div>
+    <div class="kpi"><div class="label" id="kpi-vs-label">Vs avg / day</div><div class="value" id="kpi-vs">—</div></div>
+  </div>
   <div class="kpi-row" id="cache-strip">
     <div class="kpi" title="Share of the input-side tokens (input + cache writes + cache reads) that were served from the prompt cache"><div class="label">Cache hit rate</div><div class="value" id="cache-rate">—</div></div>
     <div class="kpi" title="Tokens read from the prompt cache"><div class="label">Served from cache</div><div class="value" id="cache-served">—</div></div>
@@ -471,7 +477,8 @@ function aggregateByModel(rows) {
 }
 
 // Min / Avg / Max cost cards. Daily, Weekly and Monthly use every row of the table below (the chosen window); the Today
-// tab would only ever have one row, so it uses the last 30 calendar days of daily data (days that have usage).
+// tab would only ever have one row, so it uses the last 30 calendar days of daily data (days that have usage) and says so
+// in the labels ("Min cost / last 30d").
 const STAT_UNIT = { today: "day", daily: "day", weekly: "week", monthly: "month" };
 function statRows(view, rows) {
   if (view !== "today") return rows;
@@ -484,25 +491,26 @@ function statRows(view, rows) {
 function renderStats(view, rows) {
   const unit = STAT_UNIT[view];
   const key = KEY_BY_VIEW[view];
+  const span = view === "today" ? "last 30d" : unit; // what Min and Max range over
   const list = statRows(view, rows);
   const set = (id, label, value) => {
     document.getElementById("kpi-" + id + "-label").textContent = label;
     document.getElementById("kpi-" + id).textContent = value;
   };
   if (!list.length) {
-    set("min", `Min cost / ${unit}`, "—");
+    set("min", `Min cost / ${span}`, "—");
     set("avg", `Avg cost / ${unit}`, "—");
-    set("max", `Max cost / ${unit}`, "—");
+    set("max", `Max cost / ${span}`, "—");
     return null;
   }
   const cost = r => r.totalCost || 0;
   const lo = list.reduce((a, r) => (cost(r) < cost(a) ? r : a)); // ties: the earliest row
   const hi = list.reduce((a, r) => (cost(r) > cost(a) ? r : a));
   const avg = list.reduce((s, r) => s + cost(r), 0) / list.length;
-  const scope = view === "today" ? `${list.length} of last 30 days` : `${list.length} ${unit}${list.length === 1 ? "" : "s"}`;
-  set("min", `Min cost / ${unit} · ${lo[key]}`, fmtUsd(cost(lo)));
+  const scope = view === "today" ? `${list.length} of 30 days` : `${list.length} ${unit}${list.length === 1 ? "" : "s"}`;
+  set("min", `Min cost / ${span} · ${lo[key]}`, fmtUsd(cost(lo)));
   set("avg", `Avg cost / ${unit} · ${scope}`, fmtUsd(avg));
-  set("max", `Max cost / ${unit} · ${hi[key]}`, fmtUsd(cost(hi)));
+  set("max", `Max cost / ${span} · ${hi[key]}`, fmtUsd(cost(hi)));
   return avg;
 }
 
@@ -810,7 +818,7 @@ function syncControls(view) {
   document.getElementById("th2-time").hidden = !HAS_TIME;
   document.getElementById("th2-rate").hidden = !HAS_TIME;
   // the Today tab's own parts (renderToday shows what it needs)
-  for (const id of ["chart-mode", "hourly-card", "card2", "tbl-title", "tbl-note"]) document.getElementById(id).hidden = true;
+  for (const id of ["today-strip", "chart-mode", "hourly-card", "card2", "tbl-title", "tbl-note"]) document.getElementById(id).hidden = true;
   document.getElementById("charts").classList.remove("merged");
   if (hourlyChart) { hourlyChart.destroy(); hourlyChart = null; }
 }
@@ -935,22 +943,21 @@ function renderToday() {
   const costRows = withProjects ? flat : dailyRows;
   const totalCost = costRows.reduce((s, r) => s + (r.totalCost || 0), 0);
 
-  // figures: today's cost, how it compares with the usual day (the last 30 days with usage), and the time worked
+  // first row: the usual days (min / avg / max of the last 30 days with usage); second row: the time worked, today's cost
+  // and how today compares with the usual day
+  const avg = renderStats("today", dailyRows);
   const recent = statRows("today", dailyRows);
-  const avg = recent.length ? recent.reduce((s, r) => s + (r.totalCost || 0), 0) / recent.length : null;
-  set("min", `Today · ${today}`, fmtUsd(totalCost));
-  set("avg", avg == null ? "Vs avg / day" : `Vs avg / day · ${fmtUsd(avg)} · ${recent.length} of 30 days`, avg > 0 && recent.length > 1 ? signedPct(totalCost / avg - 1) : "—");
+  set("today", `Today · ${today}`, fmtUsd(totalCost));
+  set("vs", avg == null ? "Vs avg / day" : `Vs avg / day · ${fmtUsd(avg)} · ${recent.length} of 30 days`, avg > 0 && recent.length > 1 ? signedPct(totalCost / avg - 1) : "—");
+  document.getElementById("today-strip").hidden = false;
+  document.getElementById("today-strip").classList.toggle("two", !HAS_TIME);
+  document.getElementById("today-time-tile").hidden = !HAS_TIME; // no time measurements (ccusage source): nothing to show
   if (HAS_TIME) {
     const t = rangeTime(today, today);
     const rate = rateText(t);
-    set("max", rate === "—" ? "Active time" : `Active time · ${rate}`, timeText(t));
-  } else {
-    const hi = recent.length ? recent.reduce((a, r) => ((r.totalCost || 0) > (a.totalCost || 0) ? r : a)) : null;
-    set("max", hi ? `Max cost / day · ${hi.date}` : "Max cost / day", hi ? fmtUsd(hi.totalCost) : "—");
+    set("time", rate === "—" ? "Active time" : `Active time · ${rate}`, timeText(t));
   }
   renderCache(costRows);
-  document.getElementById("session-strip").hidden = !withSessions;
-  if (withSessions) renderSessionStrip(stats);
 
   // the chart: the Total bar of the projects against the daily average, or the biggest sessions of the day
   const mode = withProjects && withSessions ? todayChart : withProjects ? "projects" : "sessions";
@@ -982,7 +989,7 @@ function renderToday() {
       datasets: modelDatasets(bars.map(b => b.row)),
       byModel,
       tooltipTitle: items => (items.length ? bars[items[0].dataIndex].path : ""),
-      avg: groups.length ? groups.reduce((s, g) => s + g.totalCost, 0) / groups.length : null,
+      avg, // the daily average of the Avg cost card, like the Total bar of the projects chart
     });
   }
 
@@ -1384,7 +1391,7 @@ function sessionGroups(list) {
   });
 }
 
-// the three figures of the sessions strip (Sessions and Today tabs)
+// the three figures of the sessions strip (Sessions tab)
 function renderSessionStrip(stats) {
   const sum = k => stats.reduce((s, t) => s + t[k], 0);
   const pct = (a, b) => (b > 0 ? (a / b * 100).toFixed(1) + "%" : "—");

@@ -140,6 +140,7 @@ function openPage(dailyRows, { projects, time, hours, generatedAt = NOW.toISOStr
     sessionStripHidden: () => byId("session-strip").hidden,
     sessionsTabHidden: () => byId("tab-sessions").hidden,
     tabSepHidden: () => byId("tab-sep").hidden,
+    todayCards: () => ({ today: [text("kpi-today-label"), text("kpi-today")], time: [text("kpi-time-label"), text("kpi-time")], vs: [text("kpi-vs-label"), text("kpi-vs")] }),
     sessionStrip: () => ({ count: text("sess-count"), side: text("sess-side"), think: text("sess-think") }),
     // label (first cell, without the "N sessions" note) and numeric cells of every table row, Total first
     tableRows: () => tbody.children.map(r => ({
@@ -201,18 +202,18 @@ test("Today tab: min / avg / max over the last 30 calendar days (days with usage
   p.show("today");
   const c = p.cards();
   // in the window: 09-09 (9), 09-10 (0.35), 09-20 (12), 10-01 (4.5), 10-08 (40); 08-30 and 09-08 are older than 30 days
-  assert.deepEqual(c.min, ["Min cost / day · 2026-09-10", "$0.35"]);
-  assert.deepEqual(c.max, ["Max cost / day · 2026-10-08", "$40.00"]);
-  assert.deepEqual(c.avg, ["Avg cost / day · 5 of last 30 days", `$${((9 + 0.35 + 12 + 4.5 + 40) / 5).toFixed(2)}`]);
+  assert.deepEqual(c.min, ["Min cost / last 30d · 2026-09-10", "$0.35"]);
+  assert.deepEqual(c.max, ["Max cost / last 30d · 2026-10-08", "$40.00"]);
+  assert.deepEqual(c.avg, ["Avg cost / day · 5 of 30 days", `$${((9 + 0.35 + 12 + 4.5 + 40) / 5).toFixed(2)}`]);
 });
 
 test("Today tab: the window includes today even when it is the only day, and is empty-safe", () => {
   const only = openPage([D("2026-10-08", 7)]);
   only.show("today");
-  assert.deepEqual(only.cards().min, ["Min cost / day · 2026-10-08", "$7.00"]);
+  assert.deepEqual(only.cards().min, ["Min cost / last 30d · 2026-10-08", "$7.00"]);
   const old = openPage([D("2026-01-02", 7)]);
   old.show("today");
-  assert.deepEqual(old.cards().min, ["Min cost / day", "—"]);
+  assert.deepEqual(old.cards().min, ["Min cost / last 30d", "—"]);
   assert.deepEqual(old.cards().avg, ["Avg cost / day", "—"]);
 });
 
@@ -240,8 +241,8 @@ test("the table starts with a Total row that sums the columns of the rows below 
 test("Today tab: a row dated after today (clock or time-zone skew) is not part of the 30-day window", () => {
   const p = openPage([D("2026-10-08", 40), D("2026-10-09", 1000)]);
   p.show("today");
-  assert.deepEqual(p.cards().max, ["Max cost / day · 2026-10-08", "$40.00"]);
-  assert.equal(p.cards().avg[0], "Avg cost / day · 1 of last 30 days");
+  assert.deepEqual(p.cards().max, ["Max cost / last 30d · 2026-10-08", "$40.00"]);
+  assert.equal(p.cards().avg[0], "Avg cost / day · 1 of 30 days");
 });
 
 // ---- the year drop-down ------------------------------------------------------------------------------
@@ -301,7 +302,7 @@ test("the Today tab ignores the year (the drop-down is disabled there)", () => {
   p.selectYear(2025);
   p.clickTab("today");
   assert.equal(p.periodHidden(), true);
-  assert.deepEqual(p.cards().max, ["Max cost / day · 2026-10-01", "$4.00"], "still the last 30 days of 2026, not the selected 2025");
+  assert.deepEqual(p.cards().max, ["Max cost / last 30d · 2026-10-01", "$4.00"], "still the last 30 days of 2026, not the selected 2025");
 });
 
 test("a week crossing New Year: every year's Weekly total equals its Daily total, and no phantom year appears", () => {
@@ -381,15 +382,22 @@ test("Today tab: the bar chart has one stack per project, split by model; the do
   assert.deepEqual(Object.fromEntries(d.labels.map((l, i) => [l, d.datasets[0].data[i]])), { "sonnet-5": 34, "opus-5": 10, "haiku-4-5": 1 });
 });
 
-test("Today tab: the figures are today's cost and how it compares with the average day of the last 30 days; without time data the last one is the maximum", () => {
+test("Today tab: the first row is min / avg / max of the last 30 days, the second is today's cost and how it compares with the average day; without time data the time cell is gone", () => {
   const p = withToday();
   p.show("today");
-  assert.deepEqual(p.cards().min, ["Today · 2026-10-08", "$45.00"]);
-  assert.deepEqual(p.cards().avg, ["Vs avg / day · $72.00 · 2 of 30 days", "−38%"], "45 against (45 + 99) / 2");
-  assert.deepEqual(p.cards().max, ["Max cost / day · 2026-10-07", "$99.00"]);
+  assert.deepEqual(p.cards().min, ["Min cost / last 30d · 2026-10-08", "$45.00"]);
+  assert.deepEqual(p.cards().avg, ["Avg cost / day · 2 of 30 days", "$72.00"]);
+  assert.deepEqual(p.cards().max, ["Max cost / last 30d · 2026-10-07", "$99.00"]);
+  assert.deepEqual(p.todayCards().today, ["Today · 2026-10-08", "$45.00"]);
+  assert.deepEqual(p.todayCards().vs, ["Vs avg / day · $72.00 · 2 of 30 days", "−38%"], "45 against (45 + 99) / 2");
+  assert.equal(p.isHidden("today-strip"), false);
+  assert.equal(p.isHidden("today-time-tile"), true, "no time measurements: no Active time cell");
+  assert.equal(p.hasClass("today-strip", "two"), true, "two cells share the row");
   const only = openPage([D(TODAY, 45)], { projects: PROJECTS.filter(r => r.date === TODAY) });
   only.show("today");
-  assert.equal(only.cards().avg[1], "—", "today is the only day: nothing to compare with");
+  assert.equal(only.todayCards().vs[1], "—", "today is the only day: nothing to compare with");
+  p.clickTab("daily");
+  assert.equal(p.isHidden("today-strip"), true, "the row belongs to the Today tab");
 });
 
 test("Today tab with no usage today: a clear message instead of an empty table; other tabs switch the layout back", () => {
@@ -905,7 +913,8 @@ test("Average line: Today draws it at the Avg card's value, whether the bars are
   // daily average over the last 30 days = (30 + 6) / 2 = 18, although both of today's projects cost far less
   const byProject = openPage([D("2026-10-07", 30), D(TODAY, 6)], { projects: [P(TODAY, "~/ok/a", "claude-sonnet-5", 4), P(TODAY, "~/ok/b", "claude-sonnet-5", 2)] });
   byProject.show("today");
-  assert.match(byProject.cards().avg[0], /\$18\.00/);
+  assert.match(byProject.todayCards().vs[0], /\$18\.00/);
+  assert.equal(byProject.cards().avg[1], "$18.00");
   assert.equal(avgOf(byProject), 18, "the same value as the card, not the average per project");
   assert.ok(byProject.barConfig().options.scales.y.suggestedMax >= 18, "the axis reaches the line even though every bar is lower");
   const noneToday = openPage([D(TODAY, 1)], { projects: [P("2026-10-07", "~/ok/old", "claude-sonnet-5", 1)] });
@@ -2035,13 +2044,16 @@ test("Today tab: sessions first, projects below; both are today's, the session t
   assert.doesNotMatch(p.rows2()[0].innerHTML, /nowrap/, "no Last activity column in the projects table");
 });
 
-test("Today tab: the figures strip shows the day's sessions; the Total cost of the day comes from the projects", () => {
+test("Today tab: the second row is the time worked, today's cost and the comparison; there is no sessions row", () => {
   const p = richToday();
   p.show("today");
-  assert.equal(p.sessionStripHidden(), false);
-  assert.equal(p.sessionStrip().count, "2");
-  assert.deepEqual(p.cards().min, ["Today · 2026-10-08", "$45.00"]);
-  assert.deepEqual(p.cards().max, ["Active time · $45.00/h", "1h"], "with time data the third figure is the time worked and its rate");
+  assert.equal(p.sessionStripHidden(), true, "no sessions row on Today: the table and the bars show it");
+  assert.deepEqual(p.todayCards().today, ["Today · 2026-10-08", "$45.00"]);
+  assert.deepEqual(p.todayCards().time, ["Active time · $45.00/h", "1h"], "with time data the middle figure is the time worked and its rate");
+  assert.equal(p.isHidden("today-time-tile"), false);
+  assert.equal(p.hasClass("today-strip", "two"), false);
+  p.clickTab("sessions");
+  assert.equal(p.sessionStripHidden(), false, "the Sessions tab keeps its strip");
 });
 
 test("Today tab: the chart switches between projects and sessions; the doughnut stays today's cost by model", () => {
@@ -2051,6 +2063,7 @@ test("Today tab: the chart switches between projects and sessions; the doughnut 
   assert.deepEqual(p.segActive(), ["sessions"], "sessions first: the day's biggest sessions");
   assert.equal(p.barTitle(), "Cost per session today (by model)");
   assert.deepEqual([...p.bar().data.labels], ["Carried over", "Morning fix"], "the biggest first");
+  assert.equal(avgOf(p).toFixed(2), p.cards().avg[1].slice(1), "the session bars are drawn against the daily average of the Avg cost card");
   const doughnut = JSON.stringify(p.doughnut().data);
   p.clickSeg("projects");
   assert.deepEqual(p.segActive(), ["projects"]);
@@ -2087,7 +2100,7 @@ test("Today tab: no sessions yet today → a clear message in the sessions table
   p.show("today");
   assert.equal(p.rows().length, 1);
   assert.match(p.rows()[0].innerHTML, /No sessions today yet\./);
-  assert.equal(p.sessionStrip().count, "0");
+  assert.equal(p.sessionStripHidden(), true);
 });
 
 test("Today tab: the hour-by-hour chart sums today's buckets into local hours, split by model; yesterday's are left out", () => {

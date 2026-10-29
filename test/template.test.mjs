@@ -30,15 +30,15 @@ test("the hidden attribute really hides: a global [hidden] rule beats any author
   assert.ok(html.includes('<div class="range" id="range-group" hidden>'), "the chips start hidden (Today is the first tab)");
 });
 
-test("the figures live in ONE block: three rows (cost, cache, sessions) of three label / value cells, rows divided by a line", () => {
+test("the figures live in ONE block: four rows (cost, today, cache, sessions) of three label / value cells, rows divided by a line", () => {
   assert.doesNotMatch(html, /kpis-stats/, "the separate card strips are gone");
   const block = html.match(/<div class="kpi-block">([\s\S]*?)\n  <\/div>\n\n  <!--[^>]*-->\n  <div class="charts" id="charts">/);
   assert.ok(block, "one .kpi-block followed by the charts");
   const rows = [...block[1].matchAll(/<div class="kpi-row"(?: id="([\w-]+)")?( hidden)?>/g)].map(m => [m[1], Boolean(m[2])]);
-  assert.deepEqual(rows, [["cost-strip", false], ["cache-strip", false], ["session-strip", true]], "min/avg/max, cache, sessions (the last only on its tab)");
-  assert.equal([...block[1].matchAll(/<div class="kpi"/g)].length, 9, "three cells per row");
-  assert.equal([...block[1].matchAll(/<div class="label"/g)].length, 9, "each cell has a label…");
-  assert.equal([...block[1].matchAll(/<div class="value"/g)].length, 9, "…and a value");
+  assert.deepEqual(rows, [["cost-strip", false], ["today-strip", true], ["cache-strip", false], ["session-strip", true]], "min/avg/max, today (Today tab only), cache, sessions (Sessions tab only)");
+  assert.equal([...block[1].matchAll(/<div class="kpi"/g)].length, 12, "three cells per row");
+  assert.equal([...block[1].matchAll(/<div class="label"/g)].length, 12, "each cell has a label…");
+  assert.equal([...block[1].matchAll(/<div class="value"/g)].length, 12, "…and a value");
   assert.match(html, /\.kpi-row \+ \.kpi-row \{ border-top: 1px solid var\(--border\); \}/, "the horizontal divider between rows");
   assert.match(html, /\.kpi-block \{[^}]*background: var\(--panel\)[^}]*border: 1px solid var\(--border\)/, "the block, not each cell, is the card");
   assert.doesNotMatch(html.match(/\.kpi \{[^}]*\}/)[0], /border|background/, "a cell has no card styling of its own");
