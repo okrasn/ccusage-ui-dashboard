@@ -21,7 +21,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 **Views**
 - **Today · Daily · Weekly · Monthly** with one period drop-down (right of the tabs, hidden on Today): Daily opens on the last 7 days (also 30 / 90 days, 6 months), Weekly on the last month, Monthly on the last quarter, then every year of your data (this year up to today, earlier years whole) and the week start following your locale (or `config.json`). Today breaks the day down **by session** (table first) and **by project** (the folder tree of the Projects tab, below it), with a chart you can switch between projects and sessions — the project view has a **Total** bar to compare with the average line — and a **cost-by-hour** chart.
 - **Projects** — everything spent per project for 1 day / 7 days / 30 days / 90 days / 1 year / all time, as an expandable **folder tree**: a row adds up everything below it, chains of folders are folded (`~/ok/code_p/app`), a folder with usage of its own lists it first as ".. (this folder)", and branches holding at least 20% of the spend start open; click a row to open or close it.
-- **Sessions** — one row per Claude Code session, the unit of work (its title, cost, tokens, active time, `$/h`, last activity), with the git branch and the number of linked pull requests as a grey line under the title (details on hover). Shows how much of the cost **subagents** caused and how much of the output was **thinking**. Needs the built-in reader; titles are optional (`sessionTitles`).
+- **Sessions** — one row per Claude Code session, the unit of work (its title, cost, tokens, active time, `$/h`, last activity), with the git branch, the number of linked pull requests and what the session used (how many distinct **skills, agents, MCP servers and slash commands**) as a grey line under the title (details on hover: names with call counts, e.g. `Skills: ok-retro ×3`; on Today the line starts with `from 15:52`). Shows how much of the cost **subagents** caused and how much of the output was **thinking**. Needs the built-in reader; titles are optional (`sessionTitles`).
 - **Total row** at the top of every table; **Min / Avg / Max** cards with the date (or the project / session) of the cheapest and most expensive row; a **stacked bar chart by model** with a dashed red **average line** and stable model colours; a **doughnut** of cost by model; token columns shown compactly (`10.2k`, `4.3M`, `1.4B`, exact value on hover).
 
 **Measures**
@@ -33,7 +33,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 **Keeping and sharing**
 - **Long-term history** — Claude Code deletes transcripts older than 30 days (`cleanupPeriodDays`); the dashboard keeps its own ledger (`history.json`: tokens and cost per 15-minute bucket, project and model, plus sessions), so past months stay in the charts and a later price change never rewrites what you already spent.
 - **Print** — a printer button (or Ctrl/Cmd+P) prints the tab on screen on a white A4 landscape page whatever the theme: heading, the tab and its period (the controls that carry them are not printed), the figures, both charts redrawn in a light palette, and the table with its header repeated on every page and no row cut in two. Every page has a running header (tool · tab · period) and a footer with the npm address of the package and the version, and "page / pages". Privacy mode applies to what is printed. The running header, footer and page numbers need a browser that supports `@page` margin boxes (Chrome / Edge 131+); others print without them. Tip: switch on "Background graphics" in the print dialog to keep the shading of the Total row.
-- **Privacy mode** — an eye button next to the theme toggle replaces project names, session titles, branches and pull request repositories with `****` (numbers and structure stay), so you can show the dashboard without showing what you work on.
+- **Privacy mode** — an eye button next to the theme toggle replaces project names, session titles, branches, pull request repositories and the skill / agent / MCP / command names in the hover with `****` (numbers and structure stay), so you can show the dashboard without showing what you work on.
 - **`--doctor`** — a read-only health check of the setup (log folders, transcript retention, ledger, prices, config).
 - **Built-in log reader** — no `ccusage` and no network needed; verified against ccusage cell by cell on real logs.
 - **Ready for more AI tools** — the heading reads "<tool> AI Usage Dashboard" and, once a second tool's logs are readable, a drop-down next to the theme toggle switches the whole dashboard between them (tabs a tool cannot fill are hidden). Only Claude Code is read today; adding another tool is one file (see [Adding another AI tool](#adding-another-ai-tool)).
@@ -53,7 +53,7 @@ No server, no telemetry, no external API calls except one daily download of the 
 
 ![Projects](./docs/projects.jpg)
 
-**Sessions** — one row per Claude Code session (newest first) with its title, the git branch and the number of pull requests under it, cost, time and rate.
+**Sessions** — one row per Claude Code session (newest first) with its title, the git branch, the number of pull requests and the skills / agents / MCP servers / commands it used under it, cost, time and rate.
 
 ![Sessions](./docs/sessions.jpg)
 
@@ -218,7 +218,7 @@ Optional `config.json` next to `build.mjs` (`~/.claude/dashboard/config.json`; n
   passes the flags through); `--offline` skips the download for one run.
 - `history` — `on` (default) keeps `history.json` next to `build.mjs`; `off` disables it (the dashboard then shows only
   what the Claude Code logs still contain). The ledger holds, per 15-minute UTC bucket, project and model, the token counts
-  and the **cost in USD as priced when the bucket was first seen** — no prompts; project folders (see `projects`) and, per session, its title, branch and pull requests (see `sessions`). A later price change
+  and the **cost in USD as priced when the bucket was first seen** — no prompts; project folders (see `projects`) and, per session, its title, branch, pull requests and the names and counts of the skills, agents, MCP servers and slash commands it used (see `sessions`). A later price change
   does not touch recorded buckets; a bucket that grows is charged only for its growth. A model that had no price is
   stored without cost and priced as soon as a price is known. The first run converts the logs that exist at that
   moment (priced with the current table); after that the file is the long-term record — **include it in your
@@ -237,7 +237,7 @@ Optional `config.json` next to `build.mjs` (`~/.claude/dashboard/config.json`; n
   hides the column and stops reading timestamps.
 - `agents` — `"auto"` (default): every AI tool this version can read that has data. A list such as `["claude"]` shows only those, in that order (the first one is on screen at start). Tools left out are not deleted from `history.json`. Today the only id is `claude`.
 - `sessions` / `sessionTitles` — `sessions: "on"` (default) collects, per Claude Code session, its project, branch,
-  first / last message, active time, linked pull requests and its cost (the **Sessions** tab); `off` collects none (what
+  first / last message, active time, linked pull requests, the skills / agents / MCP servers / commands it used and its cost (the **Sessions** tab); `off` collects none (what
   `history.json` already holds is kept). `sessionTitles: "on"` (default) also keeps the session title Claude Code
   generated (or you set) — **the only text-derived data this tool stores**, because titles summarise your conversation.
   `"sessionTitles": "off"` stores none and removes the ones already in `history.json`.
@@ -348,7 +348,7 @@ After running `npm run setup` on a new machine, the installed layout is:
 
 ## Adding another AI tool
 
-The dashboard is built around *agents*: an agent is one tool whose local logs it can read (today: Claude Code, `lib/agents/claude.mjs`). An agent declares its `id` (stored in `history.json`, never renamed), its `label` (the heading), its `capabilities` (`cache`, `time`, `projects`, `sessions`, `subagents`, `thinking` — so the page shows only what is true for the tool), `detect()` and `read()`; `read()` returns what `readLogs()` returns. The framework prices, merges and stores every agent separately in the ledger (`history.json` schema 5 carries the agent on every row) and lets the page switch between them. To add a tool: write `lib/agents/<tool>.mjs`, list it in `lib/agents/index.mjs`, and test it against **real logs of that tool** (ideally cross-checked with ccusage, as `npm run verify:ccusage` does for Claude Code) — a reader written from documentation alone can be silently wrong. The contract is documented in `lib/agents/claude.mjs`.
+The dashboard is built around *agents*: an agent is one tool whose local logs it can read (today: Claude Code, `lib/agents/claude.mjs`). An agent declares its `id` (stored in `history.json`, never renamed), its `label` (the heading), its `capabilities` (`cache`, `time`, `projects`, `sessions`, `subagents`, `thinking` — so the page shows only what is true for the tool), `detect()` and `read()`; `read()` returns what `readLogs()` returns. The framework prices, merges and stores every agent separately in the ledger (`history.json` schema 6; since schema 5 every row carries the agent) and lets the page switch between them. To add a tool: write `lib/agents/<tool>.mjs`, list it in `lib/agents/index.mjs`, and test it against **real logs of that tool** (ideally cross-checked with ccusage, as `npm run verify:ccusage` does for Claude Code) — a reader written from documentation alone can be silently wrong. The contract is documented in `lib/agents/claude.mjs`.
 
 ## Customisation
 
@@ -380,8 +380,10 @@ What is read and kept: the reader opens your transcript files but keeps, per ass
 timestamp, the token counts, the working directory (as `~/ok/app`), the git branch, the session id and whether a
 subagent wrote it. Prompt and response text is never stored or embedded. The one exception is the **session title**
 Claude Code generated for each session (`sessionTitles`, on by default) and the pull request links it recorded
-(repository and number) — set `"sessionTitles": "off"` to keep no title. `history.json` therefore contains dates,
-model names, project folders, branches, pull requests, token counts and costs; the page embeds the whole history of
+(repository and number) — set `"sessionTitles": "off"` to keep no title. Also kept, per session, are the **names and counts** of the
+skills, subagent types, MCP servers (as calls per server) and slash commands it used — never their arguments or output; they stay
+when titles are off and are not collected with `"sessions": "off"`. `history.json` therefore contains dates,
+model names, project folders, branches, pull requests, skill / agent / MCP / command names, token counts and costs; the page embeds the whole history of
 the same (about 0.4 MB per year of heavy use). The eye button hides names on screen but is not encryption: the
 generated `index.html` still contains them, so share a screenshot or a screen share, not the file. `"projects": "off"`
 and `"sessions": "off"` remove the project and session data altogether. `history.json` is readable by other users

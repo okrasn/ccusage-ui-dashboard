@@ -2,6 +2,15 @@
 
 All notable changes to **ai-usage-cost** (until 1.2.0 published as `ccusage-ui-dashboard`). Newest first.
 
+## Unreleased (2.0.1-dev)
+
+**Added — what a session used**
+- Every session row (Sessions and Today tabs) now says how many distinct **skills, agents, MCP servers and slash commands** the session used, in the grey line under the title: `from 15:52 · feat/x · 2 PRs · 3 skills · 5 agents · 2 MCP · 1 command`. The hover lists the names with counts (`Skills: ok-retro ×3, phd-x ×1`, MCP as calls per server). The privacy eye masks the names, not the counts.
+- Read from the transcripts: `Skill`, `Agent` / `Task` (by `subagent_type`; `(default)` when absent) and `mcp__<server>__*` tool calls, each counted once per tool-call id, and the `/command` lines you typed. A skill started by hand as `/name` is counted under commands (it has no `Skill` call); built-in commands such as `/model` are counted too. Only names and counts are read, never arguments or output.
+
+**Changed — `history.json` is schema 6**
+- Sessions carry a ninth column with the four `[name, count]` lists; merging keeps the larger count per name. Schema 2–5 files are read as before (their sessions have empty lists) and are rewritten as schema 6 on the next run; an older version of the tool reads a schema 6 file as "newer" and uses it read-only. The names are kept even with `"sessionTitles": "off"` (they are tool names, not text of your prompts) and are not collected with `"sessions": "off"`.
+
 ## v2.0.0
 
 A major version because of one removal (`CC_USAGE_PREFIX`) and one changed default (Daily, Weekly and Monthly open on a recent window, not on the whole year). Highlights: the **Today** tab shows the day as sessions, projects and hours; **one period drop-down** (with ‹ › buttons) on every tab but Today; **model colours that encode the tier**. The bundled price snapshot was refreshed on 2026-10-25 (the long-context mark `"tiered"` is gone from the two `claude-sonnet-4-5*` rows upstream).
