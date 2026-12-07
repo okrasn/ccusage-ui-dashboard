@@ -892,6 +892,9 @@ test("Time, Rate and Last activity never wrap: nowrap on the numeric cells, the 
 });
 
 // ---- the red average line on the bar chart ----------------------------------------------------------------------
+// is the x-axis label of the bar at this index drawn bold (the scriptable `font` of the ticks, as Chart.js calls it)
+const boldTick = (p, index) => p.barConfig().options.scales.x.ticks.font({ index }).weight === "bold";
+const labelColor = (p, index) => p.barConfig().options.scales.x.ticks.color({ index }); // the ticks' colour is scriptable: the Total label differs
 const avgOf = p => p.barConfig().options.plugins.avgLine.value;
 const AVG_ROWS = [D("2026-10-06", 2), D("2026-10-07", 4), D("2026-10-08", 6)];
 
@@ -978,6 +981,9 @@ test("Today by project: the Total bar is the first one and equals the sum of the
   const stack = i => bar.data.datasets.reduce((s, d) => s + d.data[i], 0);
   assert.deepEqual([stack(0), stack(1), stack(2)], [6, 4, 2]);
   assert.equal(avgOf(p), 18, "the line is the daily average the Total bar is compared with");
+  assert.deepEqual([0, 1, 2].map(i => boldTick(p, i)), [true, false, false], "only the Total label is bold, like the Total row of the tables");
+  assert.notEqual(labelColor(p, 0), labelColor(p, 1), "and brighter than the project labels");
+  assert.equal(labelColor(p, 1), labelColor(p, 2));
   assert.equal(p.rows()[0].className, "total", "the table's Total row is still the first row");
   const empty = openPage([D(TODAY, 1)], { projects: [] });
   empty.show("today");
@@ -1489,7 +1495,7 @@ test("Agents: the line under the heading names the tool on screen", () => {
 
 // ---- printing ------------------------------------------------------------------------------------------------------
 const lightTick = "#6b7280", darkTick = "#8a93a3";
-const tickColor = p => p.barConfig().options.scales.x.ticks.color;
+const tickColor = p => p.barConfig().options.scales.x.ticks.color({ index: 1 }); // a label that is not the Total
 
 test("Print: the button calls window.print(), and nothing else happens on screen", () => {
   const p = openPage(AVG_ROWS);
@@ -2062,7 +2068,13 @@ test("Today tab: the chart switches between projects and sessions; the doughnut 
   assert.equal(p.isHidden("chart-mode"), false);
   assert.deepEqual(p.segActive(), ["sessions"], "sessions first: the day's biggest sessions");
   assert.equal(p.barTitle(), "Cost per session today (by model)");
-  assert.deepEqual([...p.bar().data.labels], ["Carried over", "Morning fix"], "the biggest first");
+  assert.deepEqual([...p.bar().data.labels], ["Total", "Carried over", "Morning fix"], "the Total of the day first, then the biggest sessions");
+  const stack = i => p.bar().data.datasets.reduce((sum, d) => sum + d.data[i], 0);
+  assert.deepEqual([stack(0), stack(1), stack(2)], [45, 9, 4], "the Total bar is the day's cost (the card's figure), not the sum of the sessions");
+  assert.deepEqual([0, 1, 2].map(i => boldTick(p, i)), [true, false, false], "the Total label is bold, so it does not read as one more conversation");
+  const tip = items => p.barConfig().options.plugins.tooltip.callbacks.title(items);
+  assert.equal(tip([{ dataIndex: 0 }]), "Total (today's cost)");
+  assert.match(tip([{ dataIndex: 1 }]), /^10-07 22:00–11:00 · /, "the bars after the Total keep their own tooltips");
   assert.equal(avgOf(p).toFixed(2), p.cards().avg[1].slice(1), "the session bars are drawn against the daily average of the Avg cost card");
   const doughnut = JSON.stringify(p.doughnut().data);
   p.clickSeg("projects");
@@ -2083,6 +2095,8 @@ test("Today tab: with sessions but no project data the sessions take the place o
   assert.equal(p.barTitle(), "Cost per session today (by model)");
   assert.equal(p.isHidden("tbl-title"), true, "a single table needs no heading");
   assert.deepEqual(p.tableRows().map(r => r.label), ["Total", "Carried over", "Morning fix"]);
+  assert.deepEqual([...p.bar().data.labels], ["Total", "Carried over", "Morning fix"], "the Total bar also when the day's cost comes from the daily rows");
+  assert.equal(p.bar().data.datasets.reduce((sum, d) => sum + d.data[0], 0), 13);
 });
 
 test("Today tab: with project data but no sessions the layout is the projects table alone", () => {
@@ -2100,6 +2114,7 @@ test("Today tab: no sessions yet today → a clear message in the sessions table
   p.show("today");
   assert.equal(p.rows().length, 1);
   assert.match(p.rows()[0].innerHTML, /No sessions today yet\./);
+  assert.deepEqual([...p.bar().data.labels], [], "no sessions today: no Total bar either");
   assert.equal(p.sessionStripHidden(), true);
 });
 
@@ -2177,8 +2192,9 @@ test("Today tab: sessions with the same title are told apart by their start time
   assert.match(rows[2].title, /^10-07 22:00–01:00 · /);
   p.clickSeg("sessions");
   const tip = p.barConfig().options.plugins.tooltip.callbacks.title;
-  assert.ok(tip([{ dataIndex: 0 }]).startsWith("11:00–12:00 · "), "the dearer one comes first and shows its own time");
-  assert.ok(tip([{ dataIndex: 1 }]).startsWith("09:00–10:00 · "));
+  assert.equal(tip([{ dataIndex: 0 }]), "Total (today's cost)");
+  assert.ok(tip([{ dataIndex: 1 }]).startsWith("11:00–12:00 · "), "the dearer one comes first (after the Total) and shows its own time");
+  assert.ok(tip([{ dataIndex: 2 }]).startsWith("09:00–10:00 · "));
 });
 
 test("Sessions and Today tabs: the note counts what a session used (distinct skills, agents, MCP servers, commands); the hover lists names with counts", () => {

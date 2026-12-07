@@ -639,7 +639,7 @@ const nowLinePlugin = {
 };
 
 // The two charts: a stacked bar (labels × models) and the doughnut (cost by model). `avg` (optional) draws the average line.
-function drawCharts({ labels, datasets, byModel, tooltipTitle, avg = null }) {
+function drawCharts({ labels, datasets, byModel, tooltipTitle, avg = null, totalFirst = false }) {
   const cc = chartColors();
   if (barChart) barChart.destroy();
   barChart = new Chart(document.getElementById("bar"), {
@@ -660,7 +660,8 @@ function drawCharts({ labels, datasets, byModel, tooltipTitle, avg = null }) {
       },
       scales: {
         // long labels (project paths) are clipped on the axis with "…"; the tooltip and the table keep the full text
-        x: { stacked: true, ticks: { color: cc.ticks, callback(value) { return clipLabel(String(this.getLabelForValue(value))); } }, grid: { color: cc.grid } },
+        // totalFirst: the first bar is the Total, its label bold and in the brighter text colour, like the Total row of the tables — it is not one more project / session
+        x: { stacked: true, ticks: { color: c => (totalFirst && c.index === 0 ? cc.legend : cc.ticks), font: c => (totalFirst && c.index === 0 ? { weight: "bold" } : {}), callback(value) { return clipLabel(String(this.getLabelForValue(value))); } }, grid: { color: cc.grid } },
         // the axis always reaches the average line, even when every bar is below it (Today by project: projects vs the daily average)
         y: { stacked: true, ...(avg != null ? { suggestedMax: avg * 1.08 } : {}), ticks: { color: cc.ticks, callback: v => "$" + v }, grid: { color: cc.grid } },
       },
@@ -959,16 +960,18 @@ function renderToday() {
   }
   renderCache(costRows);
 
-  // the chart: the Total bar of the projects against the daily average, or the biggest sessions of the day
+  // the chart: the Total bar (the whole day's cost) against the daily average, then the projects or the biggest sessions of the day
   const mode = withProjects && withSessions ? todayChart : withProjects ? "projects" : "sessions";
   document.getElementById("chart-mode").hidden = !(withProjects && withSessions);
   document.getElementById("seg-projects").classList.toggle("active", mode === "projects");
   document.getElementById("seg-sessions").classList.toggle("active", mode === "sessions");
   const byModel = aggregateByModel(costRows);
+  // the first bar is the day's Total — the one to compare with the average line. Both charts draw the same bar: with sessions
+  // it is the day's cost, not the sum of the session bars (a session carried over from yesterday counts with its whole cost)
+  const totalBarOf = bars => (bars.length ? [{ modelBreakdowns: byModel.map(([modelName, cost]) => ({ modelName, cost })) }] : []);
   if (mode === "projects") {
     document.getElementById("bar-title").textContent = "Cost per project today (by model)";
-    // the first bar is the Total of all projects, the one to compare with the average line
-    const totalBar = flat.length ? [{ modelBreakdowns: byModel.map(([modelName, cost]) => ({ modelName, cost })) }] : [];
+    const totalBar = totalBarOf(flat);
     drawCharts({
       labels: [...totalBar.map(() => "Total"), ...flat.map(r => maskName(r.label))],
       datasets: modelDatasets([...totalBar, ...flat]),
@@ -979,17 +982,24 @@ function renderToday() {
         return i < 0 ? "Total (all projects)" : maskName(flat[i].path || "(unattributed)");
       },
       avg, // the daily average the Total bar is compared with
+      totalFirst: totalBar.length > 0,
     });
   } else {
     const byCost = [...groups].sort((a, b) => b.totalCost - a.totalCost || b.lastMs - a.lastMs || a.label.localeCompare(b.label));
     const bars = byCost.slice(0, BARS_BEFORE_MORE).map(g => ({ label: g.label, path: g.title || g.label, row: g }));
+    const totalBar = totalBarOf(bars);
     document.getElementById("bar-title").textContent = `Cost per session today${groups.length > BARS_BEFORE_MORE ? ` — the ${BARS_BEFORE_MORE} biggest of ${groups.length}` : ""} (by model)`;
     drawCharts({
-      labels: bars.map(b => b.label),
-      datasets: modelDatasets(bars.map(b => b.row)),
+      labels: [...totalBar.map(() => "Total"), ...bars.map(b => b.label)],
+      datasets: modelDatasets([...totalBar, ...bars.map(b => b.row)]),
       byModel,
-      tooltipTitle: items => (items.length ? bars[items[0].dataIndex].path : ""),
-      avg, // the daily average of the Avg cost card, like the Total bar of the projects chart
+      tooltipTitle: items => {
+        if (!items.length) return "";
+        const i = items[0].dataIndex - totalBar.length;
+        return i < 0 ? "Total (today's cost)" : bars[i].path;
+      },
+      avg, // the daily average of the Avg cost card: the Total bar is what it is compared with
+      totalFirst: totalBar.length > 0,
     });
   }
 
