@@ -141,3 +141,34 @@ test("sessions: a message without sessionId inherits the one seen earlier in the
   const r2 = read({ "a.jsonl": [JSON.stringify(bare)] });
   assert.deepEqual(r2.sessionRows.map(x => x.session), [""]);
 });
+
+// ---- what a session used: skills, agents, MCP servers, slash commands ------------------------------------------------
+const blocksLine = (blocks, over = {}) => JSON.stringify({ type: "assistant", uuid: `a${++n}`, timestamp: at(12), sessionId: "S1", message: { role: "assistant", content: blocks }, ...over });
+const tool = (name, input = {}, id = `t${++n}`) => ({ type: "tool_use", id, name, input });
+const slash = (name, over = {}) => JSON.stringify({ type: "user", uuid: `u${++n}`, timestamp: at(12), sessionId: "S1", message: { role: "user", content: `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>x</command-args>` }, ...over });
+
+test("sessions: use — skills, agents, MCP servers (calls per server) and slash commands, by name with counts, most used first", () => {
+  const dup = tool("Skill", { skill: "ok-retro" }, "same-id");
+  const r = read({
+    "a.jsonl": [
+      msg(),
+      blocksLine([tool("Skill", { skill: "ok-retro" }), tool("Skill", { skill: "phd-x" }), tool("Bash", { command: "ls" })]),
+      blocksLine([dup]), blocksLine([dup]), // a streamed/resumed repeat of one tool call counts once
+      blocksLine([tool("Agent", { subagent_type: "general-purpose" }), tool("Task", { subagent_type: "general-purpose" }), tool("Agent", { subagent_type: "ok-pr-reviewer" }), tool("Agent", {})]),
+      blocksLine([tool("mcp__atlassian__getJiraIssue"), tool("mcp__atlassian__getJiraIssue"), tool("mcp__atlassian__editJiraIssue"), tool("mcp__glean__search")]),
+      slash("ok-pr-review"), slash("ok-pr-review"), slash("amplify-release-ticket"),
+      JSON.stringify({ type: "user", uuid: "pasted", timestamp: at(12), sessionId: "S1", message: { role: "user", content: "look at this: <command-name>/not-a-command</command-name>" } }),
+      JSON.stringify({ type: "api-request-blob", uuid: "blob", sessionId: "S1", message: { role: "user", content: "<command-message>x</command-message>\n<command-name>/blob</command-name>" } }),
+      msg({ sessionId: "S2" }),
+    ],
+    "S1/subagents/agent-1.jsonl": [blocksLine([tool("Skill", { skill: "ok-retro" })], { isSidechain: true })],
+  });
+  const [s1, s2] = r.sessions;
+  assert.deepEqual(s1.use, {
+    skills: [["ok-retro", 3], ["phd-x", 1]],
+    agents: [["general-purpose", 2], ["(default)", 1], ["ok-pr-reviewer", 1]],
+    mcp: [["atlassian", 3], ["glean", 1]],
+    commands: [["ok-pr-review", 2], ["amplify-release-ticket", 1]],
+  });
+  assert.deepEqual(s2.use, { skills: [], agents: [], mcp: [], commands: [] }, "a session that used nothing has empty lists, not a missing field");
+});

@@ -1370,19 +1370,25 @@ function sessionTitle(s) {
   const branches = [...new Set(s.rows.map(r => r[0]).filter(Boolean))].map(branchLabel).join(", ");
   return [s.project ? maskName(s.project) : "", branches, shortId(s.id), s.prs.map(prText).join(", ")].filter(Boolean).join(" · ");
 }
-// the small grey line under the title: the branch the session worked on (when there is a real one) and how many PRs it linked
+// what the session used: [list in s.use, singular, plural, hover heading]; each list is [name, count] pairs (MCP: calls per server)
+const USE_KINDS = [["skills", "skill", "skills", "Skills"], ["agents", "agent", "agents", "Agents"], ["mcp", "MCP", "MCP", "MCP servers"], ["commands", "command", "commands", "Commands"]];
+const sessionUseParts = s => USE_KINDS.flatMap(([k, one, many]) => { const n = s.use?.[k]?.length ?? 0; return n ? [`${n} ${n === 1 ? one : many}`] : []; });
+const sessionUseTitle = s => USE_KINDS.flatMap(([k, , , head]) => { const l = s.use?.[k]; return l?.length ? [`${head}: ${l.map(([n, c]) => `${maskText(n)} ×${c}`).join(", ")}`] : []; }).join("\n");
+// the small grey line under the title: the branch the session worked on (when there is a real one), how many PRs it linked and
+// how many distinct skills / agents / MCP servers / commands it used (the hover lists them)
 function sessionNote(s) {
   const branches = [...new Set(s.rows.map(r => r[0]).filter(isRealBranch))];
   const parts = [];
   if (branches.length) parts.push(maskText(branches[0]) + (branches.length > 1 ? ` +${branches.length - 1}` : ""));
   if (s.prs.length) parts.push(`${s.prs.length} PR${s.prs.length === 1 ? "" : "s"}`);
+  parts.push(...sessionUseParts(s));
   return parts.join(" · ");
 }
 // project-row-like objects, so the table, the chart and the totals work unchanged
 function sessionGroups(list) {
   return list.map(s => {
     const models = [...sessionStats(s).models.entries()].sort((a, b) => b[1] - a[1]);
-    const g = { label: s.title ? maskText(s.title) : `(untitled) ${shortId(s.id)}`, title: sessionTitle(s), note: sessionNote(s), totalCost: 0, inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
+    const g = { label: s.title ? maskText(s.title) : `(untitled) ${shortId(s.id)}`, title: sessionTitle(s), useTitle: sessionUseTitle(s), note: sessionNote(s), totalCost: 0, inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
       startMs: s.t0, lastMs: s.t1, lastDate: dateOfMs(s.t1), activeSeconds: s.seconds > 0 ? s.seconds : null, modelsUsed: models.map(([m]) => m), modelBreakdowns: models.map(([modelName, cost]) => ({ modelName, cost })) };
     for (const [, , , input, output, cw, cr, , , cost] of s.rows) {
       g.totalCost += cost; g.inputTokens += input; g.outputTokens += output; g.cacheCreationTokens += cw; g.cacheReadTokens += cr;
@@ -1476,7 +1482,7 @@ function renderSessionTable(groups, list, stats, { today = null, empty = "No ses
     const early = today && dateOfMs(g.startMs) < today;
     if (early) earlier++;
     const when = !today ? g.lastDate : `${early ? `↩ ${dateOfMs(g.startMs).slice(5)} ` : ""}${hhmm(g.startMs)}–${hhmm(g.lastMs)}`;
-    tr.innerHTML = totalRowHtml(esc(g.label) + (g.note ? `<span class="cell-note">${esc(g.note)}</span>` : ""), g, g.modelsUsed, when, time).replace("<td>", `<td title="${esc(g.title)}">`)
+    tr.innerHTML = totalRowHtml(esc(g.label) + (g.note ? `<span class="cell-note">${esc(g.note)}</span>` : ""), g, g.modelsUsed, when, time).replace("<td>", `<td title="${esc(g.useTitle ? `${g.title}\n${g.useTitle}` : g.title)}">`)
       .replace('<td class="nowrap">', early ? `<td class="nowrap" title="Started ${dateOfMs(g.startMs)} ${hhmm(g.startMs)}: the whole session cost is counted here, including what was spent before today">` : '<td class="nowrap">');
     tbody.appendChild(tr);
   });

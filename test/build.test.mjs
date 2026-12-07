@@ -382,7 +382,7 @@ test("projects: an existing schema-1 history file is migrated without double cou
   assert.equal(data.daily.find(d => d.date === "2026-10-08").totalCost, 2, "same tokens, same price — nothing doubled");
   assert.equal(data.daily.find(d => d.date === "2026-08-01").totalCost, 6, "the cleaned-up day survives with its recorded cost");
   assert.deepEqual(data.projects.map(r => r.project).sort(), ["", "~/ok/app", "~/ok/lib"], "the cleaned-up day is unattributed but still counted");
-  assert.equal(JSON.parse(readFileSync(join(s.dir, "history.json"), "utf8")).schema, 5);
+  assert.equal(JSON.parse(readFileSync(join(s.dir, "history.json"), "utf8")).schema, 6);
 });
 
 // ---- active time ---------------------------------------------------------------------------------------------
@@ -597,7 +597,7 @@ test("agents: the ledger keeps every agent apart and remembers one whose tool le
   multi(s, fakeAgent("gemini", "Google Gemini", () => withBuckets(gemini, statsOf())));
   await runMulti(s);
   const raw = JSON.parse(readFileSync(join(s.dir, "history.json"), "utf8"));
-  assert.equal(raw.schema, 5);
+  assert.equal(raw.schema, 6);
   assert.deepEqual(raw.agents, ["claude", "gemini"]);
   // the tool has deleted its logs and the price changed: the recorded $2 stays, the agent is still listed
   gemini = [];

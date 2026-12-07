@@ -11,9 +11,9 @@ const price = () => P;
 const none = () => null;
 const bucket = (t, over = {}) => ({ t, project: "~/a", model: "claude-sonnet-5", input: 0, output: 0, cacheCreation: 0, cacheCreation1h: 0, cacheRead: 0, agent: "claude", ...over });
 const srow = (over = {}) => ({ session: "S1", agent: "claude", branch: "main", model: "claude-sonnet-5", side: 0, input: 0, output: 0, cacheCreation: 0, cacheCreation1h: 0, cacheRead: 0, thinking: 0, ...over });
-const session = (over = {}) => ({ id: "S1", agent: "claude", title: "T", project: "~/a", t0: 1000, t1: 2000, seconds: 60, prs: [], ...over });
+const session = (over = {}) => ({ id: "S1", agent: "claude", title: "T", project: "~/a", t0: 1000, t1: 2000, seconds: 60, prs: [], use: { skills: [], agents: [], mcp: [], commands: [] }, ...over });
 
-test("schema 5: sessions, branches and session rows survive a save → load round trip (subagent flag, PRs, thinking, cost, null cost)", () => {
+test("schema 6: sessions, branches and session rows survive a save → load round trip (subagent flag, PRs, thinking, cost, null cost)", () => {
   const p = tmp();
   const sessions = [session({ id: "S1", title: "Fix the thing", prs: [["acme/web", 12], ["acme/api", 3]] }), session({ id: "S2", title: "", project: "", t0: 3000, t1: 4000, seconds: 0 })];
   const rows = [srow({ input: 1, output: 2, cacheCreation: 3, cacheCreation1h: 2, cacheRead: 4, thinking: 1, cost: 0.5 }), srow({ side: 1, branch: "feature/x", cost: null }), srow({ session: "S2", model: "claude-opus-5", cost: 1 })];
@@ -22,7 +22,7 @@ test("schema 5: sessions, branches and session rows survive a save → load roun
   assert.equal(raw.schema, SCHEMA);
   assert.deepEqual(raw.branches, ["feature/x", "main"]);
   assert.deepEqual(raw.models, ["claude-opus-5", "claude-sonnet-5"]);
-  assert.deepEqual(raw.sessions[0], ["S1", "Fix the thing", raw.projects.indexOf("~/a"), 1000, 2000, 60, [["acme/web", 12], ["acme/api", 3]], 0], "the last column is the agent index");
+  assert.deepEqual(raw.sessions[0], ["S1", "Fix the thing", raw.projects.indexOf("~/a"), 1000, 2000, 60, [["acme/web", 12], ["acme/api", 3]], 0, [[], [], [], []]], "the agent index, then what the session used");
   assert.equal(raw.sessionRows.length, 3);
   assert.deepEqual(raw.sessionRows[0], [0, 1, 1, 0, 1, 2, 3, 2, 4, 1, 0.5], "session, branch, model indexes, subagent flag, tokens, 1h writes, thinking, cost");
   const back = loadHistory(p);
@@ -39,7 +39,7 @@ test("schema 5: bucket rows carry the 1-hour cache writes and the agent in their
   assert.equal(loadHistory(p).buckets[0].cacheCreation1h, 3);
 });
 
-test("a schema 3 file (8-column rows, no sessions) is read as is and rewritten as schema 5 without changing a recorded cost", () => {
+test("a schema 3 file (8-column rows, no sessions) is read as is and rewritten as schema 6 without changing a recorded cost", () => {
   const p = tmp();
   writeFileSync(p, JSON.stringify({ schema: 3, updatedAt: "x", models: ["claude-sonnet-5"], projects: ["~/a"], rows: [[100, 0, 0, 1, 2, 3, 4, 0.75]], timeProjects: [[100, 0, 60]], timeAll: [[100, 60]] }));
   const r = loadHistory(p);
@@ -50,7 +50,7 @@ test("a schema 3 file (8-column rows, no sessions) is read as is and rewritten a
   const m = mergeBuckets(r.buckets, [], price);
   assert.equal(m.changed, false);
   saveHistory(p, m.buckets, new Date(), r.time);
-  assert.equal(JSON.parse(readFileSync(p, "utf8")).schema, 5);
+  assert.equal(JSON.parse(readFileSync(p, "utf8")).schema, 6);
   assert.equal(loadHistory(p).buckets[0].cost, 0.75);
 });
 
@@ -134,4 +134,43 @@ test("saving drops session rows whose session is unknown instead of writing a fi
   const back = loadHistory(p);
   assert.equal(back.status, "ok");
   assert.deepEqual(back.sessionRows.map(r => r.session), ["S1"]);
+});
+
+const USE = { skills: [["ok-retro", 3]], agents: [["general-purpose", 2]], mcp: [["atlassian", 5]], commands: [["ok-pr-review", 1]] };
+
+test("schema 6: what a session used (skills, agents, MCP servers, commands) survives a save → load round trip, as the last session column", () => {
+  const p = tmp();
+  const sessions = [session({ id: "S1", use: USE }), session({ id: "S2", t0: 3000, t1: 4000 })];
+  saveHistory(p, [], new Date("2026-12-07T10:00:00Z"), undefined, { sessions, sessionRows: [srow(), srow({ session: "S2" })] });
+  const raw = JSON.parse(readFileSync(p, "utf8"));
+  assert.equal(raw.schema, 6);
+  assert.deepEqual(raw.sessions[0][8], [[["ok-retro", 3]], [["general-purpose", 2]], [["atlassian", 5]], [["ok-pr-review", 1]]], "skills, agents, MCP, commands");
+  assert.deepEqual(raw.sessions[1][8], [[], [], [], []]);
+  const back = loadHistory(p);
+  assert.equal(back.status, "ok");
+  assert.deepEqual(back.sessions[0].use, USE);
+  assert.deepEqual(back.sessions[1].use, { skills: [], agents: [], mcp: [], commands: [] });
+});
+
+test("schema 6: a malformed use column quarantines the file; a schema 5 session (8 columns) is read with empty use and rewritten as schema 6", () => {
+  const base = { schema: 6, agents: ["claude"], models: ["m"], projects: ["~/a"], branches: ["b"], rows: [], timeProjects: [], timeAll: [], sessionRows: [] };
+  const p = tmp();
+  writeFileSync(p, JSON.stringify({ ...base, sessions: [["S1", "T", 0, 1, 2, 3, [], 0, [[["x", "many"]], [], [], []]]] }));
+  assert.equal(loadHistory(p, () => {}).status, "quarantined", "a count that is not an integer");
+  const p5 = tmp();
+  writeFileSync(p5, JSON.stringify({ ...base, schema: 5, sessions: [["S1", "T", 0, 1, 2, 3, [], 0]], sessionRows: [[0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0.5]] }));
+  const old = loadHistory(p5);
+  assert.equal(old.status, "ok");
+  assert.deepEqual(old.sessions[0].use, { skills: [], agents: [], mcp: [], commands: [] });
+});
+
+test("mergeSessions: what a session used only grows — per name the larger count wins, new names are added", () => {
+  const ledger = [session({ use: { skills: [["a", 3]], agents: [], mcp: [["atlassian", 5]], commands: [] } })];
+  const r = mergeSessions(ledger, [session({ use: { skills: [["a", 1], ["b", 2]], agents: [["g", 1]], mcp: [["atlassian", 9]], commands: [["c", 1]] } })]);
+  assert.deepEqual(r.sessions[0].use, { skills: [["a", 3], ["b", 2]], agents: [["g", 1]], mcp: [["atlassian", 9]], commands: [["c", 1]] });
+  assert.equal(r.changed, true);
+  const same = mergeSessions(r.sessions, [session({ use: { skills: [["a", 1]], agents: [], mcp: [], commands: [] } })]);
+  assert.equal(same.changed, false, "a smaller or equal count changes nothing");
+  const fromEmpty = mergeSessions([session({ id: "N" })], [session({ id: "N", use: USE })]);
+  assert.deepEqual(fromEmpty.sessions[0].use, USE, "a ledger row from before schema 6 (no use) takes the fresh one");
 });

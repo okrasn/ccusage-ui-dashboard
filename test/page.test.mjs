@@ -2180,3 +2180,23 @@ test("Today tab: sessions with the same title are told apart by their start time
   assert.ok(tip([{ dataIndex: 0 }]).startsWith("11:00–12:00 · "), "the dearer one comes first and shows its own time");
   assert.ok(tip([{ dataIndex: 1 }]).startsWith("09:00–10:00 · "));
 });
+
+test("Sessions and Today tabs: the note counts what a session used (distinct skills, agents, MCP servers, commands); the hover lists names with counts", () => {
+  const use = { skills: [["ok-retro", 3], ["phd-x", 1]], agents: [["general-purpose", 18]], mcp: [["atlassian", 25], ["glean", 2], ["context7", 1]], commands: [["ok-pr-review", 1]] };
+  const sessions = [S("u1", { title: "Busy", prs: [["acme/web", 1]], use, rows: [SR("main", 2)] }), S("u2", { title: "Quiet", rows: [SR("main", 1)] }), S("u3", { title: "Legacy", use: { skills: [], agents: [], mcp: [], commands: [] }, rows: [SR("main", 1)] })];
+  const p = sessionsPage(sessions);
+  const row = t => p.tableRows().find(r => r.label === t);
+  assert.equal(row("Busy").note, "main · 1 PR · 2 skills · 1 agent · 3 MCP · 1 command", "counts of distinct names, singular / plural");
+  assert.equal(row("Quiet").note, "main", "nothing used: nothing added");
+  assert.equal(row("Legacy").note, "main");
+  assert.equal(row("Busy").title, "~/ok/app · main · u1 · acme/web#1\nSkills: ok-retro ×3, phd-x ×1\nAgents: general-purpose ×18\nMCP servers: atlassian ×25, glean ×2, context7 ×1\nCommands: ok-pr-review ×1");
+  assert.equal(row("Quiet").title, "~/ok/app · main · u2", "no use, no extra lines");
+  const today = openPage([D(TODAY, 6)], { projects: PROJECTS, sessions });
+  today.show("today");
+  assert.ok(today.tableRows().some(r => /^from \d\d:\d\d · main · 1 PR · 2 skills · 1 agent · 3 MCP · 1 command$/.test(r.note)), "the Today note keeps `from HH:MM` first");
+  p.clickPrivacy();
+  const masked = p.tableRows().find(r => r.title?.startsWith("~/****/**** · **** · u1"));
+  assert.ok(masked, "the Busy row is still there, its project and branch hidden");
+  assert.equal(masked.title.split("\n")[1], "Skills: **** ×3, **** ×1", "names are masked by the eye, the counts are not");
+  assert.match(masked.note, /2 skills · 1 agent · 3 MCP · 1 command$/);
+});

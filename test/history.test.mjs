@@ -154,7 +154,7 @@ test("a schema 1 file (no projects) is read, flagged legacy and rewritten in the
   assert.equal(merged.changed, true, "a surviving legacy row must be written back in the new format");
   assert.equal("legacy" in merged.buckets[0], false);
   saveHistory(p, merged.buckets);
-  assert.equal(JSON.parse(readFileSync(p, "utf8")).schema, 5);
+  assert.equal(JSON.parse(readFileSync(p, "utf8")).schema, 6);
   assert.equal(mergeBuckets(loadHistory(p).buckets, [], flat(1)).changed, false, "after the migration nothing is pending");
 });
 
