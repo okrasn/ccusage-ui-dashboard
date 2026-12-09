@@ -2,7 +2,7 @@
 
 All notable changes to **ai-usage-cost** (until 1.2.0 published as `ccusage-ui-dashboard`). Newest first.
 
-## Unreleased (2.0.1-dev)
+## Unreleased
 
 **Added — what a session used**
 - Every session row (Sessions and Today tabs) now says how many distinct **skills, agents, MCP servers and slash commands** the session used, in the grey line under the title: `from 15:52 · feat/x · 2 PRs · 3 skills · 5 agents · 2 MCP · 1 command`. The hover lists the names with counts (`Skills: ok-retro ×3, phd-x ×1`, MCP as calls per server). The privacy eye masks the names, not the counts.
