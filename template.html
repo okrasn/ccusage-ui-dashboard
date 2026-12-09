@@ -879,8 +879,8 @@ function render(view) {
 
 // ---- Today tab ----------------------------------------------------------------------------------------------
 // The day at a glance: figures, one chart you can switch between projects and sessions, the day hour by hour, and two tables —
-// sessions first, projects below (each only when the data has it; a single one takes the first table's place). A session counts
-// with its whole cost in the day of its last message, so the sessions can add up to more than the projects (see renderSessionTable).
+// sessions first, projects below (each only when the data has it; a single one takes the first table's place). A session is listed
+// on the day of its last message, with what was spent on that day only (see dayPart), so the sessions add up to the day's cost.
 let todayChart = "sessions"; // what the bars of the chart stand for: "projects" | "sessions"
 let hourlyChart = null;
 const signedPct = r => (r < 0 ? "−" : "+") + Math.round(Math.abs(r) * 100) + "%";
@@ -936,10 +936,10 @@ function renderToday() {
 
   const dailyRows = rowsForView("today");
   const flat = withProjects ? todayRows() : [];
-  const sessions = withSessions ? VIEW.sessions.filter(s => dateOfMs(s.t1) === today) : [];
+  const sessions = withSessions ? VIEW.sessions.filter(s => dateOfMs(s.t1) === today).map(s => dayPart(s, today)) : [];
   // two sessions can share a title: the start time (with the day when it was an earlier one) tells them apart in the row and the tooltip
   const startOf = g => `${dateOfMs(g.startMs) < today ? dateOfMs(g.startMs).slice(5) + " " : ""}${hhmm(g.startMs)}`;
-  const groups = sessionGroups(sessions).map(g => ({ ...g, note: [`from ${startOf(g)}`, g.note].filter(Boolean).join(" · "), title: `${startOf(g)}–${hhmm(g.lastMs)} · ${g.title}` })).sort((a, b) => b.lastMs - a.lastMs || b.totalCost - a.totalCost || a.label.localeCompare(b.label));
+  const groups = sessionGroups(sessions).map(g => ({ ...g, note: [`${dateOfMs(g.startMs) < today ? "↩ " : ""}from ${startOf(g)}`, g.note].filter(Boolean).join(" · "), title: `${startOf(g)}–${hhmm(g.lastMs)} · ${g.title}` })).sort((a, b) => b.lastMs - a.lastMs || b.totalCost - a.totalCost || a.label.localeCompare(b.label));
   const stats = sessions.map(sessionStats);
   const costRows = withProjects ? flat : dailyRows;
   const totalCost = costRows.reduce((s, r) => s + (r.totalCost || 0), 0);
@@ -1014,8 +1014,7 @@ function renderToday() {
   const projectBody = withSessions ? document.getElementById("tbl2-body") : document.querySelector("#tbl tbody");
   if (withSessions) {
     document.getElementById("th-first").textContent = "Session";
-    document.getElementById("th-last").hidden = false;
-    document.getElementById("th-last").textContent = "Active";
+    document.getElementById("th-last").hidden = true; // when a session ran is in its note ("from 14:48") and its hover, not a column
     first.textContent = "Sessions today";
     first.hidden = !withProjects;
     renderSessionTable(groups, sessions, stats, { today, empty: "No sessions today yet." });
@@ -1394,12 +1393,21 @@ function sessionNote(s) {
   parts.push(...sessionUseParts(s));
   return parts.join(" · ");
 }
+// The part of a session spent on one local day: its cost rows and active seconds of that day, and what the whole session cost
+// (`whole`). A session without per-day data (`recent`: an agent that cannot cut its sessions, or nothing of it in the days the
+// page kept) is taken whole.
+function dayPart(s, day) {
+  if (!s.recent) return s;
+  const rows = s.recent.rows.filter(r => dateOfMs(r[0]) === day).map(r => r.slice(1));
+  if (!rows.length) return s;
+  return { ...s, rows, seconds: s.recent.secs.filter(r => dateOfMs(r[0]) === day).reduce((t, r) => t + r[1], 0), whole: sessionStats(s).cost, part: true };
+}
 // project-row-like objects, so the table, the chart and the totals work unchanged
 function sessionGroups(list) {
   return list.map(s => {
     const models = [...sessionStats(s).models.entries()].sort((a, b) => b[1] - a[1]);
     const g = { label: s.title ? maskText(s.title) : `(untitled) ${shortId(s.id)}`, title: sessionTitle(s), useTitle: sessionUseTitle(s), note: sessionNote(s), totalCost: 0, inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
-      startMs: s.t0, lastMs: s.t1, lastDate: dateOfMs(s.t1), activeSeconds: s.seconds > 0 ? s.seconds : null, modelsUsed: models.map(([m]) => m), modelBreakdowns: models.map(([modelName, cost]) => ({ modelName, cost })) };
+      wholeCost: s.whole ?? null, part: !!s.part, startMs: s.t0, lastMs: s.t1, lastDate: dateOfMs(s.t1), activeSeconds: s.seconds > 0 ? s.seconds : null, modelsUsed: models.map(([m]) => m), modelBreakdowns: models.map(([modelName, cost]) => ({ modelName, cost })) };
     for (const [, , , input, output, cw, cr, , , cost] of s.rows) {
       g.totalCost += cost; g.inputTokens += input; g.outputTokens += output; g.cacheCreationTokens += cw; g.cacheReadTokens += cr;
     }
@@ -1464,8 +1472,9 @@ function renderSessions() {
   renderSessionTable(groups, list, stats);
 }
 
-// `today` (the Today tab): the last column says when in the day the session ran instead of its last day, and a session that began
-// on an earlier day is marked ↩ — its whole cost is counted here, including what was spent before today
+// `today` (the Today tab): no last-activity column (the note says when the session began, the hover when it ran), and a session
+// that began on an earlier day is marked ↩ — it shows only what was spent today (its whole cost is in the hover), or, without
+// per-day data, its whole cost including what was spent before today
 const hhmm = ms => new Date(ms).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
 function renderSessionTable(groups, list, stats, { today = null, empty = "No sessions in this period." } = {}) {
   const sum = k => stats.reduce((s, t) => s + t[k], 0);
@@ -1475,7 +1484,7 @@ function renderSessionTable(groups, list, stats, { today = null, empty = "No ses
   note.hidden = true;
   if (!groups.length) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td class="empty" colspan="${columnCount("sessions")}">${esc(empty)}</td>`;
+    tr.innerHTML = `<td class="empty" colspan="${columnCount(today ? "today" : "sessions")}">${esc(empty)}</td>`;
     tbody.appendChild(tr);
     return;
   }
@@ -1483,7 +1492,7 @@ function renderSessionTable(groups, list, stats, { today = null, empty = "No ses
   const models = [...stats.reduce((m, t) => { t.models.forEach((c, k) => m.set(k, (m.get(k) || 0) + c)); return m; }, new Map())].sort((a, b) => b[1] - a[1]).map(([m]) => m);
   const totalTr = document.createElement("tr");
   totalTr.className = "total";
-  totalTr.innerHTML = totalRowHtml("Total", all, models, today ? "" : list.reduce((d, s) => { const x = dateOfMs(s.t1); return x > d ? x : d; }, ""), HAS_TIME ? { seconds: null } : undefined);
+  totalTr.innerHTML = totalRowHtml("Total", all, models, today ? undefined : list.reduce((d, s) => { const x = dateOfMs(s.t1); return x > d ? x : d; }, ""), HAS_TIME ? { seconds: null } : undefined);
   tbody.appendChild(totalTr);
   let earlier = 0;
   groups.forEach(g => {
@@ -1491,13 +1500,14 @@ function renderSessionTable(groups, list, stats, { today = null, empty = "No ses
     const time = HAS_TIME ? { seconds: g.activeSeconds, cost: g.totalCost, partial: false } : undefined;
     const early = today && dateOfMs(g.startMs) < today;
     if (early) earlier++;
-    const when = !today ? g.lastDate : `${early ? `↩ ${dateOfMs(g.startMs).slice(5)} ` : ""}${hhmm(g.startMs)}–${hhmm(g.lastMs)}`;
-    tr.innerHTML = totalRowHtml(esc(g.label) + (g.note ? `<span class="cell-note">${esc(g.note)}</span>` : ""), g, g.modelsUsed, when, time).replace("<td>", `<td title="${esc(g.useTitle ? `${g.title}\n${g.useTitle}` : g.title)}">`)
-      .replace('<td class="nowrap">', early ? `<td class="nowrap" title="Started ${dateOfMs(g.startMs)} ${hhmm(g.startMs)}: the whole session cost is counted here, including what was spent before today">` : '<td class="nowrap">');
+    const hover = [g.title, early && `Started ${dateOfMs(g.startMs)} ${hhmm(g.startMs)}: ${g.part ? `only what was spent today is shown here; the whole session cost ${fmtUsd(g.wholeCost)} (see the Sessions tab)` : "the whole session cost is counted here, including what was spent before today"}`, g.useTitle].filter(Boolean).join("\n");
+    tr.innerHTML = totalRowHtml(esc(g.label) + (g.note ? `<span class="cell-note">${esc(g.note)}</span>` : ""), g, g.modelsUsed, today ? undefined : g.lastDate, time).replace("<td>", `<td title="${esc(hover)}">`);
     tbody.appendChild(tr);
   });
   if (earlier) {
-    note.textContent = `↩ the session began on an earlier day: its whole cost is counted here, including what was spent before today, so the sessions can add up to more than the projects.`;
+    note.textContent = groups.some(g => g.part && today && dateOfMs(g.startMs) < today)
+      ? `↩ the session began on an earlier day: only what was spent today is shown here (the whole session is on the Sessions tab), so the sessions add up to the day's cost.`
+      : `↩ the session began on an earlier day: its whole cost is counted here, including what was spent before today, so the sessions can add up to more than the projects.`;
     note.hidden = false;
   }
 }

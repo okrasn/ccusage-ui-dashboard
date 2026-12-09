@@ -2036,13 +2036,13 @@ test("Today tab: sessions first, projects below; both are today's, the session t
   assert.equal(p.textOf("tbl-title"), "Sessions today");
   assert.equal(p.isHidden("tbl-title"), false);
   assert.equal(p.isHidden("card2"), false);
-  assert.equal(p.lastHeaderHidden(), false);
-  assert.equal(p.textOf("th-last"), "Active");
+  assert.equal(p.lastHeaderHidden(), true, "no Active column: when a session ran is in its note and its hover");
   const rows = p.tableRows();
+  assert.ok(rows.every(r => !/nowrap/.test(r.html)), "no cell for it in any row, the Total included");
   assert.deepEqual(rows.map(r => r.label), ["Total", "Carried over", "Morning fix"], "newest first; yesterday's session is not part of the day");
   assert.deepEqual(rows.map(r => r.nums[0]), ["$13.00", "$9.00", "$4.00"], "whole session costs");
-  assert.deepEqual(rows.slice(1).map(r => r.html.match(/<td class="nowrap"[^>]*>([^<]*)<\/td>/)[1]), ["↩ 10-07 22:00–11:00", "09:00–10:00"], "a session that began earlier is marked and shows its first day");
-  assert.match(rows[1].html, /title="Started 2026-10-07 22:00: the whole session cost is counted here/);
+  assert.deepEqual(rows.slice(1).map(r => r.note), ["↩ from 10-07 22:00 · main", "from 09:00 · fix/a"], "a session that began earlier is marked ↩ and shows its first day");
+  assert.match(rows[1].title, /^10-07 22:00–11:00 · .*\nStarted 2026-10-07 22:00: the whole session cost is counted here/s, "the span and the explanation are in the hover");
   assert.equal(p.isHidden("tbl-note"), false, "the note explains why sessions can add up to more than projects");
   assert.match(p.textOf("tbl-note"), /^↩ the session began on an earlier day/);
   assert.equal(p.rows2().length > 0 && p.rows2()[0].className, "total", "the projects table below starts with its Total");
@@ -2114,6 +2114,7 @@ test("Today tab: no sessions yet today → a clear message in the sessions table
   p.show("today");
   assert.equal(p.rows().length, 1);
   assert.match(p.rows()[0].innerHTML, /No sessions today yet\./);
+  assert.match(p.rows()[0].innerHTML, /colspan="7"/, "the empty message spans the seven columns of a table without a last-activity column");
   assert.deepEqual([...p.bar().data.labels], [], "no sessions today: no Total bar either");
   assert.equal(p.sessionStripHidden(), true);
 });
@@ -2187,7 +2188,7 @@ test("Today tab: sessions with the same title are told apart by their start time
   const p = openPage([D(TODAY, 6)], { projects: PROJECTS, sessions: twins });
   p.show("today");
   const rows = p.tableRows().slice(1);
-  assert.deepEqual(rows.map(r => r.note), ["from 11:00 · feature/x", "from 09:00 · feature/x", "from 10-07 22:00 · main"]);
+  assert.deepEqual(rows.map(r => r.note), ["from 11:00 · feature/x", "from 09:00 · feature/x", "↩ from 10-07 22:00 · main"]);
   assert.match(rows[0].title, /^11:00–12:00 · /);
   assert.match(rows[2].title, /^10-07 22:00–01:00 · /);
   p.clickSeg("sessions");
@@ -2215,4 +2216,39 @@ test("Sessions and Today tabs: the note counts what a session used (distinct ski
   assert.ok(masked, "the Busy row is still there, its project and branch hidden");
   assert.equal(masked.title.split("\n")[1], "Skills: **** ×3, **** ×1", "names are masked by the eye, the counts are not");
   assert.match(masked.note, /2 skills · 1 agent · 3 MCP · 1 command$/);
+});
+
+// ---- Today: a session carried over from yesterday counts only the part spent today ------------------------------------
+const slice = (at, branch, cost, over = []) => [at, ...SR(branch, cost, over)]; // [bucket start ms, ...the usual row]
+const carriedToday = () => [
+  S("m", { title: "Morning", t0: ms(10, 8, 9), t1: ms(10, 8, 10), seconds: 3600, rows: [SR("main", 4)], recent: { rows: [slice(ms(10, 8, 9), "main", 4)], secs: [[ms(10, 8, 9), 3600]] } }),
+  S("c", { title: "Carried", t0: ms(10, 7, 22), t1: ms(10, 8, 11), seconds: 7200, rows: [SR("main", 9)], recent: { rows: [slice(ms(10, 7, 22), "main", 7), slice(ms(10, 8, 10), "main", 2)], secs: [[ms(10, 7, 22), 6600], [ms(10, 8, 10), 600]] } }),
+];
+
+test("Today tab: a session carried over from yesterday shows only what was spent today, so the Total of the sessions is the day's cost", () => {
+  const p = openPage([D(TODAY, 6)], { projects: [P(TODAY, "~/ok/a", "claude-sonnet-5", 6)], sessions: carriedToday(), time: withTime([[TODAY, 4200]], []) });
+  p.show("today");
+  const rows = p.tableRows();
+  assert.deepEqual(rows.map(r => r.label), ["Total", "Carried", "Morning"]);
+  assert.deepEqual(rows.map(r => r.nums[0]), ["$6.00", "$2.00", "$4.00"], "yesterday's $7 of the carried session is not counted");
+  assert.equal(p.todayCards().today[1], "$6.00");
+  assert.equal(p.rows2()[0].className, "total");
+  assert.match(p.rows2()[0].innerHTML, /\$6\.00/, "the projects table's Total is the same figure");
+  assert.deepEqual(rows[1].nums.slice(5), ["10m", "$12.00/h"], "time and rate of the part too: 600 s of the 6600 + 600 s");
+  assert.deepEqual(rows[2].nums.slice(5), ["1h", "$4.00/h"]);
+  assert.match(rows[1].title, /\nStarted 2026-10-07 22:00: only what was spent today is shown here; the whole session cost \$9\.00/);
+  assert.equal(rows[1].note, "↩ from 10-07 22:00 · main");
+  assert.equal(p.lastHeaderHidden(), true);
+  assert.match(p.textOf("tbl-note"), /^↩ the session began on an earlier day: only what was spent today is shown/);
+  const bar = p.bar();
+  assert.deepEqual([...bar.data.labels], ["Total", "Morning", "Carried"]);
+  const stack = i => bar.data.datasets.reduce((s, d) => s + d.data[i], 0);
+  assert.deepEqual([stack(0), stack(1), stack(2)], [6, 4, 2], "the session bars add up to the Total bar");
+});
+
+test("Today tab: a session without per-day data (an agent that cannot cut its sessions) keeps its whole cost and the old note", () => {
+  const p = richToday();
+  p.show("today");
+  assert.deepEqual(p.tableRows().map(r => r.nums[0]), ["$13.00", "$9.00", "$4.00"]);
+  assert.match(p.textOf("tbl-note"), /^↩ the session began on an earlier day: its whole cost is counted here/);
 });

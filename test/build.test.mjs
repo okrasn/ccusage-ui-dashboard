@@ -739,3 +739,25 @@ test("the ledger, its backup and the generated page are owner-only files (they l
   assert.equal(mode(`${history}.bak`), 0o600, "the rolling backup is private as well");
   assert.equal(mode(s.out), 0o600);
 });
+
+test("payload.sessions: a session with usage in the two newest days carries it per 15-minute bucket (`recent`), priced; older buckets and the ledger stay without it", async () => {
+  const s = setup({ fetch: noNet, ...PRICED });
+  const T = (d, h) => Math.floor(new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10), h).getTime() / 900000);
+  const sl = (session, d, h, over = {}) => ({ session, t: T(d, h), branch: "main", model: "claude-sonnet-5", side: 0, input: 1_000_000, output: 0, cacheCreation: 0, cacheCreation1h: 0, cacheRead: 0, thinking: 0, ...over });
+  s.deps.readLogs = () => ({
+    ...withSessions([projCell("2026-10-05", "~/ok/app"), projCell("2026-10-07", "~/ok/app"), projCell("2026-10-08", "~/ok/app")], [ses("A"), ses("B")], [srow("A", { input: 3_000_000 }), srow("B")]),
+    sessionSlices: [sl("A", "2026-10-05", 12), sl("A", "2026-10-07", 23), sl("A", "2026-10-08", 9, { cacheRead: 5_000_000 }), sl("B", "2026-10-05", 12)],
+    sessionTime: [{ session: "A", t: T("2026-10-05", 12), seconds: 60 }, { session: "A", t: T("2026-10-08", 9), seconds: 120 }],
+  });
+  const data = await run(s);
+  const a = data.sessions.find(x => x.id === "A");
+  // row = [bucket start in ms, branch, model, subagent, input, output, cacheWrite, cacheRead, cacheWrite1h, thinking, cost, cacheSaved]
+  assert.deepEqual(a.recent.rows, [
+    [T("2026-10-07", 23) * 900000, "main", "claude-sonnet-5", 0, 1_000_000, 0, 0, 0, 0, 0, 2, 0],
+    [T("2026-10-08", 9) * 900000, "main", "claude-sonnet-5", 0, 1_000_000, 0, 0, 5_000_000, 0, 0, 2 + 5 * 0.2, 5 * 1.8],
+  ], "2026-10-05 is older than the two newest days");
+  assert.deepEqual(a.recent.secs, [[T("2026-10-08", 9) * 900000, 120]]);
+  assert.equal(a.rows.length, 1, "the session's own rows are untouched");
+  assert.equal(data.sessions.find(x => x.id === "B").recent, undefined, "nothing of B in the two newest days: no field");
+  assert.doesNotMatch(readFileSync(join(s.dir, "history.json"), "utf8"), /recent|sessionSlices/, "the ledger does not keep the slices");
+});

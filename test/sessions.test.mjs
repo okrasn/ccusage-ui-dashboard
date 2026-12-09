@@ -172,3 +172,27 @@ test("sessions: use — skills, agents, MCP servers (calls per server) and slash
   });
   assert.deepEqual(s2.use, { skills: [], agents: [], mcp: [], commands: [] }, "a session that used nothing has empty lists, not a missing field");
 });
+
+// ---- a session cut by time: usage and active seconds per 15-minute bucket ---------------------------------------------
+test("sessions: slices — usage and active seconds per 15-minute bucket, so a session that crossed midnight can be cut by day", () => {
+  const T = (h, mi, d) => Math.floor(Date.parse(at(h, mi, d)) / 900000);
+  const r = read({ "a.jsonl": [
+    msg({ timestamp: at(23, 50, 8) }), msg({ timestamp: at(23, 55, 8) }), msg({ timestamp: at(0, 5, 9) }),
+    msg({ sessionId: "S2", timestamp: at(9, 0, 9), gitBranch: "dev" }), msg({ sessionId: "S2", timestamp: at(9, 1, 9), isSidechain: true }),
+  ] });
+  const slice = (s, t, side = 0) => r.sessionSlices.find(x => x.session === s && x.t === t && x.side === side);
+  assert.deepEqual(r.sessionSlices.filter(x => x.session === "S1").map(x => [x.t, x.branch, x.model, x.side, x.input, x.output, x.cacheCreation, x.cacheRead]),
+    [[T(23, 45, 8), "main", "claude-sonnet-5", 0, 20, 40, 60, 80], [T(0, 0, 9), "main", "claude-sonnet-5", 0, 10, 20, 30, 40]].sort((a, b) => a[0] - b[0]), "two messages in one bucket add up, the one after midnight is a bucket of its own");
+  assert.equal(slice("S2", T(9, 0, 9)).branch, "dev");
+  assert.equal(slice("S2", T(9, 0, 9), 1).side, 1, "the subagent's usage is a slice of its own");
+  const total = k => r.sessionSlices.reduce((s, x) => s + x[k], 0);
+  assert.deepEqual([total("input"), total("output")], [r.sessionRows.reduce((s, x) => s + x.input, 0), r.sessionRows.reduce((s, x) => s + x.output, 0)], "the slices add up to the session rows");
+  // 23:50 → 23:55 → 00:05 are gaps within the 10 idle minutes: 600 s before midnight, 300 s after it
+  assert.deepEqual(r.sessionTime.filter(x => x.session === "S1").map(x => [x.t, x.seconds]), [[T(23, 45, 8), 600], [T(0, 0, 9), 300]]);
+  const secs = id => r.sessionTime.filter(x => x.session === id).reduce((sum, x) => sum + x.seconds, 0);
+  assert.deepEqual([secs("S1"), secs("S2")], [r.sessions.find(s => s.id === "S1").seconds, r.sessions.find(s => s.id === "S2").seconds], "the cut seconds add up to the session's own");
+  assert.equal(r.sessions.find(s => s.id === "S1").seconds, 900);
+  assert.equal(read({ "a.jsonl": [msg()] }, { sessions: false }).sessionSlices, null);
+  assert.equal(read({ "a.jsonl": [msg()] }, { time: false }).sessionTime, null, "without active time there is nothing to cut");
+  assert.ok(read({ "a.jsonl": [msg()] }, { time: false }).sessionSlices.length, "the usage is still cut");
+});
