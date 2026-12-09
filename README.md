@@ -394,9 +394,15 @@ unless you restrict it (`chmod 600`); `--doctor` warns about that.
 Run `node ~/.claude/dashboard/build.mjs --doctor`. It lists where the logs were found, how long Claude Code keeps
 them, whether the ledger is healthy and how old the prices are — and changes nothing.
 
-## What's new in 2.0.0
+## What's new in 2.0.3
 
-The full history is in [`CHANGELOG.md`](./CHANGELOG.md). Highlights of 2.0.0:
+The full history is in [`CHANGELOG.md`](./CHANGELOG.md). Highlights of 2.0.3 (on top of 2.0.0):
+
+- **What a session used**: each session row says how many distinct skills, agents, MCP servers and slash commands it used (names and call counts on hover), read from the transcripts and kept in `history.json` (schema 6; older files are upgraded on the next run).
+- **Today adds up**: a session that began on an earlier day shows only what was spent today, so the sessions table has the same Total as the projects table and the *Today* figure; the *Active* column is gone (the start is in the grey line, the span in the hover).
+- **The Today chart starts with the day's Total** in both views (bold label), to read against the average line.
+
+Highlights of 2.0.0:
 
 - **Today** shows the day as **sessions** (table first), **projects** (the folder tree of the Projects tab) and **hours**: a chart you can switch between sessions and projects, a **cost-by-hour** chart with a *now* line, and figures for today's cost against the average day and the time worked.
 - **One period drop-down** (with ‹ › buttons) on Daily, Weekly, Monthly, Projects and Sessions picks the window to look at; Daily, Weekly and Monthly now open on a recent window instead of the whole year.
